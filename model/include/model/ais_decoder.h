@@ -160,8 +160,15 @@ private:
   void OnTimerDSC(wxTimerEvent &event);
 
   bool NMEACheckSumOK(const wxString &str);
+  struct CpaContext {
+    time_t now_ticks;
+    double cos_lat;
+    double ownship_cosa;
+    double ownship_sina;
+  };
   void UpdateAllCPA();
   void UpdateOneCPA(AisTargetData *ptarget);
+  void UpdateOneCPA(AisTargetData *ptarget, const CpaContext &ctx);
   void UpdateAllAlarms();
   void UpdateAllTracks();
   void UpdateOneTrack(AisTargetData *ptarget);

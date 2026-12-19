@@ -3802,11 +3802,24 @@ bool AisDecoder::NMEACheckSumOK(const wxString &str_in) {
 }
 
 void AisDecoder::UpdateAllCPA() {
+  // Hoist per-frame ownship/time constants out of the per-target loop.
+  wxDateTime now = wxDateTime::Now();
+  now.MakeGMT();
+
+  CpaContext ctx;
+  ctx.now_ticks = now.GetTicks();
+  ctx.cos_lat = cos(gLat * PI / 180.);
+  double own_cog = gCog;
+  if (std::isnan(own_cog) || own_cog == 360.0) own_cog = 0.0;
+  double own_angle = (90. - own_cog) * PI / 180.;
+  ctx.ownship_cosa = cos(own_angle);
+  ctx.ownship_sina = sin(own_angle);
+
   //    Iterate thru all the targets
   for (const auto &it : GetTargetList()) {
     std::shared_ptr<AisTargetData> td = it.second;
 
-    if (nullptr != td) UpdateOneCPA(td.get());
+    if (nullptr != td) UpdateOneCPA(td.get(), ctx);
   }
 }
 
@@ -4043,6 +4056,21 @@ void AisDecoder::UpdateAllAlarms() {
 }
 
 void AisDecoder::UpdateOneCPA(AisTargetData *ptarget) {
+  // Standalone path (single report update): build the same context once.
+  wxDateTime now = wxDateTime::Now();
+  now.MakeGMT();
+  CpaContext ctx;
+  ctx.now_ticks = now.GetTicks();
+  ctx.cos_lat = cos(gLat * PI / 180.);
+  double own_cog = gCog;
+  if (std::isnan(own_cog) || own_cog == 360.0) own_cog = 0.0;
+  double own_angle = (90. - own_cog) * PI / 180.;
+  ctx.ownship_cosa = cos(own_angle);
+  ctx.ownship_sina = sin(own_angle);
+  UpdateOneCPA(ptarget, ctx);
+}
+
+void AisDecoder::UpdateOneCPA(AisTargetData *ptarget, const CpaContext &ctx) {
   ptarget->Range_NM = -1.;  // Defaults
   ptarget->Brg = -1.;
 
@@ -4053,9 +4081,7 @@ void AisDecoder::UpdateOneCPA(AisTargetData *ptarget) {
   ptarget->Lon_projected = ptarget->Lon;
   if (ptarget->PositionReportTicks > 0 && ptarget->SOG > 0.0 &&
       ptarget->SOG < 102.2 && ptarget->COG >= 0.0 && ptarget->COG < 360.0) {
-    wxDateTime now = wxDateTime::Now();
-    now.MakeGMT();
-    const time_t report_age = now.GetTicks() - ptarget->PositionReportTicks;
+    const time_t report_age = ctx.now_ticks - ptarget->PositionReportTicks;
     if (report_age > 0) {
       ll_gc_ll(ptarget->Lat, ptarget->Lon, ptarget->COG,
                ptarget->SOG * (report_age / 3600.0), &ptarget->Lat_projected,
@@ -4094,6 +4120,15 @@ void AisDecoder::UpdateOneCPA(AisTargetData *ptarget) {
   if (ptarget->b_OwnShip) {
     ptarget->CPA = 100;
     ptarget->TCPA = -100;
+    ptarget->bCPA_Valid = false;
+    return;
+  }
+
+  // Targets outside the configured CPA range can never raise an alert and
+  // their CPA is not displayed; skip the expensive geodesic prediction.
+  if (g_bCPAMax && g_CPAMax_NM > 0. && dist > g_CPAMax_NM) {
+    ptarget->CPA = 100;
+    ptarget->TCPA = 100;
     ptarget->bCPA_Valid = false;
     return;
   }
@@ -4151,13 +4186,13 @@ void AisDecoder::UpdateOneCPA(AisTargetData *ptarget) {
     double east1 = (ptarget->Lon_projected - gLon) * 60 * 1852;
     double north1 = (ptarget->Lat_projected - gLat) * 60 * 1852;
 
-    double east = east1 * (cos(gLat * PI / 180.));
+    double east = east1 * ctx.cos_lat;
 
     double north = north1;
 
     //    Convert COGs trigonometry to standard unit circle
-    double cosa = cos((90. - cpa_calc_ownship_cog) * PI / 180.);
-    double sina = sin((90. - cpa_calc_ownship_cog) * PI / 180.);
+    double cosa = ctx.ownship_cosa;
+    double sina = ctx.ownship_sina;
     double cosb = cos((90. - cpa_calc_target_cog) * PI / 180.);
     double sinb = sin((90. - cpa_calc_target_cog) * PI / 180.);
 
