@@ -742,7 +742,7 @@ bool CommBridge::HandleN2K_129540(const N2000MsgPtr& n2k_msg) {
 }
 
 bool CommBridge::HandleN0183_RMC(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
 
   NavData temp_data;
   ClearNavData(temp_data);
@@ -806,7 +806,7 @@ bool CommBridge::HandleN0183_RMC(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_THS(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -824,7 +824,7 @@ bool CommBridge::HandleN0183_THS(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_HDT(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -842,7 +842,7 @@ bool CommBridge::HandleN0183_HDT(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_HDG(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -876,7 +876,7 @@ bool CommBridge::HandleN0183_HDG(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_HDM(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -895,7 +895,7 @@ bool CommBridge::HandleN0183_HDM(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_HVD(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -917,7 +917,7 @@ bool CommBridge::HandleN0183_HVD(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_VTG(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -938,7 +938,7 @@ bool CommBridge::HandleN0183_VTG(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_GSV(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -960,7 +960,7 @@ bool CommBridge::HandleN0183_GSV(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_GGA(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -999,7 +999,7 @@ bool CommBridge::HandleN0183_GGA(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_GLL(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
   NavData temp_data;
   ClearNavData(temp_data);
 
@@ -1026,7 +1026,7 @@ bool CommBridge::HandleN0183_GLL(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleN0183_AIVDO(const N0183MsgPtr& n0183_msg) {
-  string str = n0183_msg->payload;
+  const string& str = n0183_msg->payload;
 
   GenericPosDatEx gpd;
   wxString sentence(str.c_str());
@@ -1075,7 +1075,7 @@ bool CommBridge::HandleN0183_AIVDO(const N0183MsgPtr& n0183_msg) {
 }
 
 bool CommBridge::HandleSignalK(const SignalKMsgPtr& sK_msg) {
-  string str = sK_msg->raw_message;
+  const string& str = sK_msg->raw_message;
 
   //  Ignore messages involving contexts other than ownship, but do log them
   if (sK_msg->context_self != sK_msg->context) {

@@ -42,14 +42,23 @@ std::string PtrKey(const void* ptr) {
 /* ListenersByKey implementation. */
 
 ListenersByKey& ListenersByKey::GetInstance(const std::string& key) {
+  // Hot path: every message notification looks up its listener list.  Keep a
+  // thread-local key -> list pointer cache (pointers to unordered_map nodes are
+  // stable across rehash) and only take the global mutex on a cache miss.
+  static thread_local std::unordered_map<std::string, ListenersByKey*> cache;
+  auto cached = cache.find(key);
+  if (cached != cache.end()) return *cached->second;
+
   static std::unordered_map<std::string, ListenersByKey> instances;
   static std::mutex s_mutex;
-
-  std::lock_guard<std::mutex> lock(s_mutex);
-  if (instances.find(key) == instances.end()) {
-    instances[key] = ListenersByKey();
+  ListenersByKey* ptr = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    auto [it, inserted] = instances.try_emplace(key);
+    ptr = &it->second;
   }
-  return instances[key];
+  cache.emplace(key, ptr);
+  return *ptr;
 }
 
 /* Observable implementation. */

@@ -27,10 +27,12 @@
 #ifndef NAVMSG_BUS_H_
 #define NAVMSG_BUS_H_
 
+#include <array>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <unordered_set>
 
 #include <wx/event.h>
 
@@ -69,10 +71,13 @@ public:
   obs::EventVar new_msg_event;
 
 private:
+  bool RegisterMessage(NavAddr::Bus bus, const std::string& key);
+
   std::mutex m_mutex;
   NavMsgBus() = default;
 
   std::set<std::string> m_active_messages;
+  std::array<std::unordered_set<std::string>, 8> m_active_keys;
 };
 
 #endif  // NAVMSG_BUS_H_

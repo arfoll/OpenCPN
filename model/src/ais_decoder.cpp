@@ -1504,7 +1504,7 @@ void AisDecoder::InitCommListeners() {
 }
 
 bool AisDecoder::HandleN0183_AIS(const N0183MsgPtr &n0183_msg) {
-  std::string str = n0183_msg->payload;
+  const std::string& str = n0183_msg->payload;
   wxString sentence(str.c_str());
   DecodeN0183(sentence);
   return true;

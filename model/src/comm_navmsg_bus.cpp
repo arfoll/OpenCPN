@@ -26,17 +26,35 @@
 
 void NavMsgBus::Notify(std::shared_ptr<const NavMsg> msg) {
   if (!msg) return;
-  std::string key = NavAddr::BusToString(msg->bus) + "::" + msg->GetKey();
-  if (RegisterKey(key))
+  // Avoid constructing the combined "bus::key" string on the hot path.
+  std::string subkey = msg->GetKey();
+  if (RegisterMessage(msg->bus, subkey))
     // Leave some time for listeners to register before message is sent.
     CallAfter([msg] { obs::Observable(*msg).Notify(msg); });
   else
-    obs::Observable(*msg).Notify(msg);
+    obs::Observable(std::move(subkey)).Notify(msg);
+}
+
+bool NavMsgBus::RegisterMessage(NavAddr::Bus bus, const std::string& key) {
+  std::lock_guard lock(m_mutex);
+  auto& keys = m_active_keys[static_cast<size_t>(bus) & 7];
+  auto rv = keys.insert(key);
+  if (rv.second) {
+    m_active_messages.insert(NavAddr::BusToString(bus) + "::" + key);
+    new_msg_event.Notify();
+  }
+  return rv.second;
 }
 
 bool NavMsgBus::RegisterKey(const std::string& key) {
   std::lock_guard lock(m_mutex);
   auto rv = m_active_messages.insert(key);
+  auto pos = key.find("::");
+  if (pos != std::string::npos) {
+    auto bus = NavMsg::GetBusByKey(key);
+    auto& keys = m_active_keys[static_cast<size_t>(bus) & 7];
+    keys.insert(key.substr(pos + 2));
+  }
   if (rv.second) new_msg_event.Notify();
   return rv.second;
 }

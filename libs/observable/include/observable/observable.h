@@ -103,7 +103,11 @@ class Observable : public KeyProvider {
 public:
   /** Initiate an object which can apply Notify() and Listen() to given key */
   explicit Observable(const std::string& _key)
-      : key(_key), m_list(ListenersByKey::GetInstance(_key)) {}
+      : key(_key), m_list(ListenersByKey::GetInstance(key)) {}
+
+  /** Initiate an object taking ownership of the key string. */
+  explicit Observable(std::string&& _key)
+      : key(std::move(_key)), m_list(ListenersByKey::GetInstance(key)) {}
 
   /** Initiate an object which can apply Notify() and Listen() to given key */
   explicit Observable(const KeyProvider& kp) : Observable(kp.GetKey()) {}

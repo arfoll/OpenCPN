@@ -68,7 +68,7 @@ bool CommDecoder::ParsePosition(const LATLONG& Position, double& lat,
   return ll_valid;
 }
 
-bool CommDecoder::DecodeRMC(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeRMC(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -114,7 +114,7 @@ bool CommDecoder::DecodeRMC(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeHDM(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeHDM(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -127,7 +127,7 @@ bool CommDecoder::DecodeHDM(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeTHS(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeTHS(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -142,7 +142,7 @@ bool CommDecoder::DecodeTHS(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeHDT(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeHDT(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -155,7 +155,7 @@ bool CommDecoder::DecodeHDT(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeHDG(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeHDG(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -181,7 +181,7 @@ bool CommDecoder::DecodeHDG(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeHVD(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeHVD(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -205,7 +205,7 @@ bool CommDecoder::DecodeHVD(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeVTG(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeVTG(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -240,7 +240,7 @@ bool CommDecoder::DecodeVTG(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeGLL(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeGLL(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -261,7 +261,7 @@ bool CommDecoder::DecodeGLL(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeGSV(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeGSV(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -275,7 +275,7 @@ bool CommDecoder::DecodeGSV(std::string s, NavData& temp_data) {
   return true;
 }
 
-bool CommDecoder::DecodeGGA(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeGGA(const std::string& s, NavData& temp_data) {
   wxString sentence(s.c_str());
   wxString sentence3 = ProcessNMEA4Tags(sentence);
   m_NMEA0183 << sentence3;
@@ -427,7 +427,7 @@ bool CommDecoder::DecodePGN129540(std::vector<unsigned char> v,
   return false;
 }
 
-bool CommDecoder::DecodeSignalK(std::string s, NavData& temp_data) {
+bool CommDecoder::DecodeSignalK(const std::string& s, NavData& temp_data) {
   rapidjson::Document root;
 
   root.Parse(s);
