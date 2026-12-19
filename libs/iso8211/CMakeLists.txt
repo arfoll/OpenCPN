@@ -25,7 +25,9 @@ add_library(ISO8211 STATIC ${SRC})
 add_library(ocpn::iso8211 ALIAS ISO8211)
 
 if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang|GNU")  # Apple is AppleClang
-  target_compile_options(ISO8211 PRIVATE -fvisibility=default -fPIC)
+  target_compile_options(
+    ISO8211 PRIVATE -fvisibility=default -fPIC -fno-strict-aliasing
+  )
 endif ()
 
 target_include_directories(ISO8211 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

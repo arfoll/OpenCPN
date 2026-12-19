@@ -13,8 +13,7 @@ link_directories(${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
 #add_definitions(-g -O2 )
 
 IF (NOT WIN32 AND NOT APPLE)
-  ADD_DEFINITIONS( "-Wall -Wno-unused -fexceptions -rdynamic" )
-  ADD_DEFINITIONS( " -g -fno-strict-aliasing -O2")
+  ADD_DEFINITIONS( "-Wall -Wno-unused -fexceptions" )
 ENDIF(NOT WIN32 AND NOT APPLE)
 
 IF(QT_ANDROID)
@@ -79,4 +78,7 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   target_compile_options(
     GLU_static PRIVATE -Wno-array-parameter  -Wno-stringop-overflow
   )
+endif ()
+if (NOT WIN32 AND NOT APPLE)
+  target_compile_options(GLU_static PRIVATE -fno-strict-aliasing)
 endif ()

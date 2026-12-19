@@ -315,6 +315,17 @@ else ()
 endif ()
 message(STATUS "*** Host Build Architecture is ${ARCH}")
 
+# Optional ARM64 tuning for Raspberry Pi / Android ARM64 builds.
+if ((ARCH MATCHES "aarch64|arm64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    AND NOT QT_ANDROID)
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag("-march=armv8-a+crc+simd" OCPN_HAVE_ARMV8_TUNE)
+  if (OCPN_HAVE_ARMV8_TUNE)
+    add_compile_options("-march=armv8-a+crc+simd")
+    message(STATUS "Enabling ARMv8 CRC+SIMD tuning")
+  endif ()
+endif ()
+
 set(CMAKE_CXX_STANDARD 17)
 message(STATUS "Setting C++17 standard via cmake standard mechanism")
 set(CMAKE_CXX_VISIBILITY_PRESET=hidden)
@@ -364,7 +375,7 @@ if (NOT WIN32 AND NOT APPLE)
   add_compile_options("-Wall")
   if (NOT OCPN_PEDANTIC)
     add_compile_options(
-      "-Wno-unused" "-fexceptions" "-rdynamic" "-fno-strict-aliasing"
+      "-Wno-unused" "-fexceptions"
       "-Wno-deprecated-declarations" "-Wno-unknown-pragmas"
     )
   endif ()
@@ -448,6 +459,9 @@ endif ()
 
 if (QT_ANDROID)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
+  if (CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
+    add_definitions(-DNDEBUG)
+  endif ()
   add_definitions(-D__WXQT__)
   add_definitions(-D__OCPN__ANDROID__)
   add_definitions(-DANDROID)
