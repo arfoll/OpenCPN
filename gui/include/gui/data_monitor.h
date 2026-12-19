@@ -75,6 +75,9 @@ private:
 class DataMonitor : public wxFrame, public NmeaLog {
 public:
   explicit DataMonitor(wxWindow* parent);
+  ~DataMonitor() override;
+
+  bool Show(bool show = true) override;
 
   /** Add an input line to log output. */
   void Add(const Logline& ll) override;

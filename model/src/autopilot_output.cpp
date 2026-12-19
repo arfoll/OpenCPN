@@ -49,8 +49,7 @@
 #endif
 
 static NmeaLog *GetNmeaLog() {
-  auto w = wxWindow::FindWindowByName(kDataMonitorWindowName);
-  auto log = dynamic_cast<NmeaLog *>(w);
+  auto* log = g_data_monitor_ptr.load(std::memory_order_acquire);
   assert(log);
   return log;
 }

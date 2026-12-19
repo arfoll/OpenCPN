@@ -52,7 +52,6 @@ public:
 
   o_sound::Sound* m_AIS_Sound;
   ObservableListener ais_info_listener;
-  ObservableListener ais_touch_listener;
   ObservableListener ais_wp_listener;
   ObservableListener ais_new_track_listener;
   ObservableListener ais_del_track_listener;

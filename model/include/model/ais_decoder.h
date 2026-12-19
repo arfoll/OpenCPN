@@ -140,9 +140,6 @@ public:
    */
   obs::EventVar info_update;
 
-  /** Notified when gFrame->TouchAISActive() should be invoked */
-  obs::EventVar touch_state;
-
   /** Notified when new AIS wp is created. Contains a RoutePoint* pointer. */
   obs::EventVar new_ais_wp;
 

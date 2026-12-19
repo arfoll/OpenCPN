@@ -532,8 +532,7 @@ static void OnDriverMsg(const ObservedEvt &ev) {
 }
 
 static NmeaLog *GetDataMonitor() {
-  auto w = wxWindow::FindWindowByName(kDataMonitorWindowName);
-  return dynamic_cast<NmeaLog *>(w);
+  return g_data_monitor_ptr.load(std::memory_order_acquire);
 }
 
 MyFrame::MyFrame(const wxString &title, const wxPoint &pos, const wxSize &size,
@@ -638,12 +637,12 @@ MyFrame::MyFrame(const wxString &title, const wxPoint &pos, const wxSize &size,
   //    Establish my children
   struct MuxLogCallbacks log_callbacks;
   log_callbacks.log_is_active = [&]() {
-    auto log = GetDataMonitor();
-    return log && log->IsVisible();
+    return g_data_monitor_active.load(std::memory_order_relaxed);
   };
   log_callbacks.log_message = [&](Logline ll) {
     NmeaLog *monitor = GetDataMonitor();
-    if (monitor && monitor->IsVisible()) monitor->Add(ll);
+    if (monitor && g_data_monitor_active.load(std::memory_order_relaxed))
+      monitor->Add(ll);
   };
   g_pMUX = new Multiplexer(log_callbacks, g_b_legacy_input_filter_behaviour);
 

@@ -956,6 +956,8 @@ DataMonitor::DataMonitor(wxWindow* parent)
       }),
       m_quick_filter(nullptr),
       m_logger(parent) {
+  g_data_monitor_ptr.store(this, std::memory_order_release);
+  g_data_monitor_active.store(false, std::memory_order_release);
   auto vbox = new wxBoxSizer(wxVERTICAL);
   auto tty_panel = new TtyPanel(this, 12);
   vbox->Add(tty_panel, wxSizerFlags(1).Expand().Border());
@@ -1008,15 +1010,27 @@ DataMonitor::DataMonitor(wxWindow* parent)
                             });
 }
 
+DataMonitor::~DataMonitor() {
+  NmeaLog* expected = this;
+  g_data_monitor_ptr.compare_exchange_strong(expected, nullptr,
+                                             std::memory_order_acq_rel);
+  g_data_monitor_active.store(false, std::memory_order_release);
+}
+
+bool DataMonitor::Show(bool show) {
+  bool rv = wxFrame::Show(show);
+  g_data_monitor_active.store(show && rv, std::memory_order_release);
+  return rv;
+}
+
 void DataMonitor::Add(const Logline& ll) {
   TtyPanel::AddIfExists(ll);
   m_logger.Add(ll);
 }
 
 bool DataMonitor::IsVisible() const {
-  wxWindow* w = wxWindow::FindWindowByName("TtyPanel");
-  assert(w && "No TtyPanel found");
-  return w->IsShownOnScreen();
+  return g_data_monitor_active.load(std::memory_order_relaxed) &&
+         IsShownOnScreen();
 }
 
 void DataMonitor::OnFilterListChange() {
@@ -1045,6 +1059,9 @@ void DataMonitor::OnFilterApply(const std::string& name) {
   filter_choice->OnApply(name);
 }
 
-void DataMonitor::OnHide() { Hide(); }
+void DataMonitor::OnHide() {
+  g_data_monitor_active.store(false, std::memory_order_release);
+  Hide();
+}
 
 #pragma clang diagnostic pop

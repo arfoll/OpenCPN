@@ -57,7 +57,6 @@
 wxDEFINE_EVENT(EVT_AIS_DEL_TRACK, wxCommandEvent);
 wxDEFINE_EVENT(EVT_AIS_INFO, ObservedEvt);
 wxDEFINE_EVENT(EVT_AIS_NEW_TRACK, wxCommandEvent);
-wxDEFINE_EVENT(EVT_AIS_TOUCH, wxCommandEvent);
 wxDEFINE_EVENT(EVT_AIS_WP, wxCommandEvent);
 wxDEFINE_EVENT(SOUND_PLAYED_EVTYPE, wxCommandEvent);
 
@@ -106,10 +105,6 @@ AisInfoGui::AisInfoGui() {
     auto palert_target = std::static_pointer_cast<const AisTargetData>(ptr);
     ShowAisInfo(palert_target);
   });
-
-  ais_touch_listener.Listen(g_pAIS->touch_state, this, EVT_AIS_TOUCH);
-  Bind(EVT_AIS_TOUCH,
-       [&](wxCommandEvent ev) { top_frame::Get()->TouchAISActive(); });
 
   ais_wp_listener.Listen(g_pAIS->new_ais_wp, this, EVT_AIS_WP);
   Bind(EVT_AIS_WP, [&](wxCommandEvent ev) {

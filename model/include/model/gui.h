@@ -24,12 +24,19 @@
 #ifndef ModEl_gUi_H
 #define ModEl_gUi_H
 
+#include <atomic>
+
 #include <wx/window.h>
 #include <model/nmea_log.h>
 
 static const char* const kTopLevelWindowName = "MainWindow";
 static const char* const kNmeaLogWindowName = "TtyPanel";
 static const char* const kDataMonitorWindowName = "DataMonitor";
+
+/** Lock-free fast path for checking whether the Data Monitor is shown. */
+extern std::atomic<bool> g_data_monitor_active;
+/** Direct pointer to the single DataMonitor instance, if constructed. */
+extern std::atomic<NmeaLog*> g_data_monitor_ptr;
 
 /** Return the top level window a k a gFrame. */
 wxWindow* GetTopWindow();

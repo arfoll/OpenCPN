@@ -26,6 +26,7 @@
 #include <wx/datetime.h>
 #include <wx/string.h>
 
+#include "model/gui.h"
 #include "model/gui_vars.h"
 
 bool AnchorAlertOn1 = false;
@@ -122,3 +123,6 @@ const wxString kUtfLeftRightArrow = wxString::FromUTF8(u8"\u2194");
 const wxString kUtfLeftwardsArrowToBar = wxString::FromUTF8(u8"\u21E4");
 const wxString kUtfMultiplicationX = wxString::FromUTF8(u8"\u2716");
 const wxString kUtfRightArrow = wxString::FromUTF8(u8"\u2192");
+
+std::atomic<bool> g_data_monitor_active{false};
+std::atomic<NmeaLog*> g_data_monitor_ptr{nullptr};

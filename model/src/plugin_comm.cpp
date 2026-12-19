@@ -81,9 +81,8 @@ static std::string JoinLines(const std::string lines) {
 
 static void LogMessage(const std::shared_ptr<const NavMsg>& message,
                        const std::string prefix = "") {
-  auto w = wxWindow::FindWindowByName(kDataMonitorWindowName);
-  auto log = dynamic_cast<NmeaLog*>(w);
-  if (log) {
+  auto* log = g_data_monitor_ptr.load(std::memory_order_acquire);
+  if (log && g_data_monitor_active.load(std::memory_order_relaxed)) {
     NavmsgStatus ns;
     ns.direction = NavmsgStatus::Direction::kInternal;
     Logline ll(message, ns);

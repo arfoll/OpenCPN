@@ -1507,7 +1507,6 @@ bool AisDecoder::HandleN0183_AIS(const N0183MsgPtr &n0183_msg) {
   std::string str = n0183_msg->payload;
   wxString sentence(str.c_str());
   DecodeN0183(sentence);
-  touch_state.Notify();
   return true;
 }
 
@@ -1596,8 +1595,7 @@ bool AisDecoder::HandleN2K_129038(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
   } else
     return false;
 }
@@ -1687,8 +1685,7 @@ bool AisDecoder::HandleN2K_129039(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
   } else
     return false;
 
@@ -1786,8 +1783,7 @@ bool AisDecoder::HandleN2K_129041(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
   } else
     return false;
 }
@@ -1879,8 +1875,7 @@ bool AisDecoder::HandleN2K_129794(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
   } else
     return false;
 }
@@ -1923,8 +1918,7 @@ bool AisDecoder::HandleN2K_129809(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
 
   } else
     return false;
@@ -1981,8 +1975,7 @@ bool AisDecoder::HandleN2K_129810(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
   } else
     return false;
 }
@@ -2036,8 +2029,7 @@ bool AisDecoder::HandleN2K_129793(const N2000MsgPtr &n2k_msg) {
     pSelectAIS->DeleteSelectablePoint((void *)(long)mmsi, SELTYPE_AISTARGET);
     CommitAISTarget(pTargetData, "", true, bnewtarget);
 
-    touch_state.Notify();
-    return true;
+      return true;
   } else
     return false;
 }

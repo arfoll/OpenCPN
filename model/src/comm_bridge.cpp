@@ -69,19 +69,18 @@ void ClearNavData(NavData& d) {
 }
 
 static NmeaLog* GetDataMonitor() {
-  auto w = wxWindow::FindWindowByName(kDataMonitorWindowName);
-  return dynamic_cast<NmeaLog*>(w);
+  return g_data_monitor_ptr.load(std::memory_order_acquire);
 }
 
 static BridgeLogCallbacks GetLogCallbacks() {
   BridgeLogCallbacks log_callbacks;
   log_callbacks.log_is_active = [&]() {
-    auto log = GetDataMonitor();
-    return log && log->IsVisible();
+    return g_data_monitor_active.load(std::memory_order_relaxed);
   };
   log_callbacks.log_message = [&](const Logline& ll) {
     NmeaLog* monitor = GetDataMonitor();
-    if (monitor && monitor->IsVisible()) monitor->Add(ll);
+    if (monitor && g_data_monitor_active.load(std::memory_order_relaxed))
+      monitor->Add(ll);
   };
   return log_callbacks;
 }
@@ -956,7 +955,7 @@ bool CommBridge::HandleN0183_GSV(const N0183MsgPtr& n0183_msg) {
     }
   }
 
-  SendBasicNavdata(valid_flag, m_log_callbacks);
+  if (valid_flag != 0) SendBasicNavdata(valid_flag, m_log_callbacks);
   return true;
 }
 
