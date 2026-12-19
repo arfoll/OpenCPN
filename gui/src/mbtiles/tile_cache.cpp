@@ -68,10 +68,12 @@ void TileCache::CleanCache(uint32_t max_tiles) {
   };
   std::sort(keys.begin(), keys.end(), compare);
 
-  for (size_t i = 0; i < m_tile_map.size() - max_tiles; i += 1) {
-    std::lock_guard lock(TileCache::GetMutex(m_tile_map[keys[i]]));
-    auto tile = m_tile_map[keys[i]];
-    m_tile_map.erase(keys[i]);
+  const size_t to_remove = m_tile_map.size() - max_tiles;
+  for (size_t i = 0; i < to_remove && !m_tile_map.empty(); i += 1) {
+    auto it = m_tile_map.find(keys[i]);
+    if (it == m_tile_map.end()) continue;
+    std::lock_guard lock(TileCache::GetMutex(it->second));
+    m_tile_map.erase(it);
   }
 }
 
@@ -86,8 +88,10 @@ void TileCache::DeepCleanCache() {
   for (auto& kv : m_tile_map) keys.push_back(kv.first);
 
   for (size_t i = 0; i < keys.size(); i += 1) {
-    std::lock_guard lock(TileCache::GetMutex(m_tile_map[keys[i]]));
-    auto tile = m_tile_map[keys[i]];
+    auto it = m_tile_map.find(keys[i]);
+    if (it == m_tile_map.end()) continue;
+    std::lock_guard lock(TileCache::GetMutex(it->second));
+    auto tile = it->second;
     const std::chrono::duration<double> elapsed_seconds{time_now -
                                                         tile->m_last_used};
 
@@ -96,7 +100,7 @@ void TileCache::DeepCleanCache() {
     //  After some time, it is likely they never will be needed in short term.
     //  So safe to delete, and reload as necessary.
     if (elapsed_seconds > age_limit) {
-      m_tile_map.erase(keys[i]);
+      m_tile_map.erase(it);
     }
   }
 }

@@ -603,19 +603,24 @@ bool glChartCanvas::buildFBOSize(int fboSize) {
   if (m_b_DisableFBO) return false;
 
 #ifdef __ANDROID__
-  // We use the smallest possible (POT) FBO
-  int rb_x = GetSize().x;
-  int rb_y = GetSize().y;
-  int i = 1;
-  while (i < rb_x) i <<= 1;
-  rb_x = i;
-
-  i = 1;
-  while (i < rb_y) i <<= 1;
-  rb_y = i;
-
-  m_cache_tex_x = wxMax(rb_x, rb_y);
-  m_cache_tex_y = wxMax(rb_x, rb_y);
+  int rb_x = wxMax(GetSize().x, 1);
+  int rb_y = wxMax(GetSize().y, 1);
+  if (QueryExtension("GL_OES_texture_npot") ||
+      QueryExtension("GL_EXT_texture_npot")) {
+    // Screen-sized NPOT FBO avoids massive square POT VRAM blowup.
+    m_cache_tex_x = rb_x;
+    m_cache_tex_y = rb_y;
+  } else {
+    // Fallback for old GPUs: smallest enclosing POT square.
+    int i = 1;
+    while (i < rb_x) i <<= 1;
+    rb_x = i;
+    i = 1;
+    while (i < rb_y) i <<= 1;
+    rb_y = i;
+    m_cache_tex_x = wxMax(rb_x, rb_y);
+    m_cache_tex_y = wxMax(rb_x, rb_y);
+  }
 
 #else
   m_cache_tex_x = GetSize().x * m_displayScale;

@@ -950,9 +950,13 @@ bool ChartMbTiles::RenderRegionViewOnGL(const wxGLContext& glc,
 
     for (int iy = bot_tile; iy <= top_tile; iy++) {
       for (int ix = left_tile; ix <= right_tile; ix++) {
-        SharedTilePtr tile = m_tile_cache->GetTile(zoomFactor, ix, iy);
-
-        if (!region.IntersectOut(tile->m_box)) {
+        LLBBox tile_box;
+        tile_box.Set(MbTileDescriptor::Tiley2lat(iy - 1, zoomFactor),
+                     MbTileDescriptor::Tilex2long(ix, zoomFactor),
+                     MbTileDescriptor::Tiley2lat(iy, zoomFactor),
+                     MbTileDescriptor::Tilex2long(ix + 1, zoomFactor));
+        if (!region.IntersectOut(tile_box)) {
+          SharedTilePtr tile = m_tile_cache->GetTile(zoomFactor, ix, iy);
           if (RenderTile(tile, zoomFactor, vp)) maxren_zoom = zoomFactor;
         }
       }
@@ -978,10 +982,15 @@ bool ChartMbTiles::RenderRegionViewOnGL(const wxGLContext& glc,
 
       for (int iy = bot_tile; iy <= top_tile; iy++) {
         for (int ix = left_tile; ix <= right_tile; ix++) {
-          SharedTilePtr tile = m_tile_cache->GetTile(zoomFactor, ix, iy);
-
-          if (!region.IntersectOut(tile->m_box))
+          LLBBox tile_box;
+          tile_box.Set(MbTileDescriptor::Tiley2lat(iy - 1, zoomFactor),
+                       MbTileDescriptor::Tilex2long(ix, zoomFactor),
+                       MbTileDescriptor::Tiley2lat(iy, zoomFactor),
+                       MbTileDescriptor::Tilex2long(ix + 1, zoomFactor));
+          if (!region.IntersectOut(tile_box)) {
+            SharedTilePtr tile = m_tile_cache->GetTile(zoomFactor, ix, iy);
             RenderTile(tile, zoomFactor, vp);
+          }
         }
       }
     }
@@ -1000,7 +1009,8 @@ bool ChartMbTiles::RenderRegionViewOnGL(const wxGLContext& glc,
   // viewport. This dynamic limit allows to automatically adapt to the actual
   // resolution of the screen and to handle tricky configuration with multiple
   // screens or hdpi displays
-  m_tile_cache->CleanCache(m_tile_count * 3);
+  if (m_tile_cache->GetCacheSize() > m_tile_count * 3)
+    m_tile_cache->CleanCache(m_tile_count * 3);
 
   if (m_last_clean_zoom != viewZoom) {
     m_tile_cache->DeepCleanCache();

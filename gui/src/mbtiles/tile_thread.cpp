@@ -149,6 +149,7 @@ void MbtTilesThread::LoadTile(SharedTilePtr tile) {
       if (!teximage) return;
 
       bool transparent = blobImage.HasAlpha();
+      const unsigned char* alpha = transparent ? blobImage.GetAlpha() : nullptr;
       //  *(int*)0 = 0;  // test exception
 
       for (int j = 0; j < tex_w * tex_h; j++) {
@@ -161,11 +162,7 @@ void MbtTilesThread::LoadTile(SharedTilePtr tile) {
             imgdata[3 * j + 2] == 0) {
           teximage[j * stride + 3] = 0;
         } else {
-          if (transparent) {
-            teximage[j * stride + 3] = blobImage.GetAlpha(j % tex_w, j / tex_w);
-          } else {
-            teximage[j * stride + 3] = 255;
-          }
+          teximage[j * stride + 3] = alpha ? alpha[j] : 255;
         }
       }
 
