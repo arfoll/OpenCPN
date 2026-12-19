@@ -7,6 +7,7 @@ add_executable(opencpn_perf_bench
   ${CMAKE_SOURCE_DIR}/gui/src/viewport.cpp
   ${CMAKE_SOURCE_DIR}/gui/src/ocpn_region.cpp
   ${CMAKE_SOURCE_DIR}/gui/src/shapefile_basemap.cpp
+  ${CMAKE_SOURCE_DIR}/gui/src/s57obj.cpp
 )
 
 target_compile_definitions(opencpn_perf_bench PRIVATE

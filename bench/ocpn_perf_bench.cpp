@@ -50,6 +50,7 @@
 #include "poly_math.h"
 #include "ocpndc.h"
 #include "ShapefileReader.hpp"
+#include "s52s57.h"
 #define private public
 #include "shapefile_basemap.h"
 #undef private
@@ -59,6 +60,24 @@ void* g_pi_manager = nullptr;
 wxLog* g_logger = nullptr;
 ColorScheme global_color_scheme = GLOBAL_COLOR_SCHEME_DAY;
 wxFileConfig* GetOCPNConfigObject() { return nullptr; }
+wxColour GetFontColour_PlugIn(wxString) { return *wxBLACK; }
+extern "C" bool GetGlobalColor(wxString, wxColour* c) {
+  if (c) *c = *wxBLACK;
+  return true;
+}
+wxColour GetGlobalColor(wxString) { return *wxBLACK; }
+wxFont* FindOrCreateFont_PlugIn(int, wxFontFamily, wxFontStyle, wxFontWeight,
+                                 bool, const wxString&, wxFontEncoding) {
+  static wxFont f;
+  return &f;
+}
+float GetOCPNChartScaleFactor_Plugin() { return 1.0f; }
+extern "C" wxString* GetpSharedDataLocation() {
+  static wxString s("/tmp");
+  return &s;
+}
+render_canvas_parms::render_canvas_parms() {}
+render_canvas_parms::~render_canvas_parms() {}
 void* g_Platform = nullptr;
 struct sigaction sa_all_old;
 sigjmp_buf env;
@@ -373,6 +392,27 @@ double BenchShapeTess(int n_features, int reps) {
   return Seconds(t0, t1);
 }
 
+double BenchS57Attr(int n_objs) {
+  const char* acronyms[12] = {"SCAMIN", "CATDEP", "DRVAL1", "DRVAL2",
+                              "QUASOU", "TECSOU", "VERDAT", "INFORM",
+                              "NATSUR", "CONRAD", "SORDAT", "SORIND"};
+  char val[32] = "value";
+  auto t0 = Clock::now();
+  for (int i = 0; i < n_objs; i++) {
+    S57Obj obj("DEPARE");
+    for (int j = 0; j < 12; j++) {
+      if (j % 3 == 0)
+        obj.AddIntegerAttribute(acronyms[j], i + j);
+      else if (j % 3 == 1)
+        obj.AddDoubleAttribute(acronyms[j], i * 0.5 + j);
+      else
+        obj.AddStringAttribute(acronyms[j], val);
+    }
+  }
+  auto t1 = Clock::now();
+  return Seconds(t0, t1);
+}
+
 void Print(const char* name, double value, const char* unit) {
   std::printf("%-20s %.6f %s\n", name, value, unit);
 }
@@ -395,6 +435,7 @@ int main(int argc, char** argv) {
   Print("sqlite_live_2k", BenchSqliteLive(2000), "s");
   Print("navmsg_1m", BenchNavMsgBus(1000000), "s");
   Print("shape_tess", BenchShapeTess(60, 6), "s");
+  Print("s57_attr_alloc", BenchS57Attr(4000), "s");
   Print("math_autovec", BenchMathAutovec(16384, 4000), "s");
   std::printf("rss_kb %ld kb\n", [] {
     long rss = 0;

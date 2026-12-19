@@ -478,6 +478,13 @@ public:
   int m_datsta_ymd;
   int m_datend_ymd;
   int m_perend_ymd;
+
+  // Compact per-object bump arena for S57attVal + values (saves 2-3 heap
+  // allocations per attribute on densely attributed ENC cells).
+  char* m_attr_arena;
+  size_t m_attr_arena_used;
+  size_t m_attr_arena_cap;
+  int m_att_array_cap;
 };
 
 typedef std::vector<S57Obj *> S57ObjVector;

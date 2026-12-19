@@ -123,15 +123,18 @@ S57Obj::~S57Obj() {
   //  Don't delete any allocated records of simple copy clones
   if (!bIsClone) {
     if (attVal) {
-      for (unsigned int iv = 0; iv < attVal->GetCount(); iv++) {
-        S57attVal *vv = attVal->Item(iv);
-        void *v2 = vv->value;
-        free(v2);
-        delete vv;
+      if (!m_attr_arena) {
+        for (unsigned int iv = 0; iv < attVal->GetCount(); iv++) {
+          S57attVal *vv = attVal->Item(iv);
+          void *v2 = vv->value;
+          free(v2);
+          delete vv;
+        }
       }
       delete attVal;
     }
     free(att_array);
+    free(m_attr_arena);
 
     if (pPolyTessGeo) {
 #ifdef ocpnUSE_GL
@@ -198,6 +201,10 @@ void S57Obj::Init() {
   m_datsta_ymd = 0;
   m_datend_ymd = 0;
   m_perend_ymd = 0;
+  m_attr_arena = nullptr;
+  m_attr_arena_used = 0;
+  m_attr_arena_cap = 0;
+  m_att_array_cap = 0;
 
   //        Set default (unity) auxiliary transform coefficients
   x_rate = 1.0;
@@ -226,19 +233,47 @@ S57Obj::S57Obj(const char *featureName) {
     bIsAssociable = true;
 }
 
-bool S57Obj::AddIntegerAttribute(const char *acronym, int val) {
-  S57attVal *pattValTmp = new S57attVal;
+namespace {
+void* S57AttrArenaAlloc(S57Obj* obj, size_t nbytes) {
+  size_t used = (obj->m_attr_arena_used + 7) & ~size_t(7);
+  size_t need = used + nbytes;
+  if (need > obj->m_attr_arena_cap) {
+    size_t newcap = obj->m_attr_arena_cap ? obj->m_attr_arena_cap * 2 : 512;
+    while (newcap < need) newcap *= 2;
+    char* p = static_cast<char*>(realloc(obj->m_attr_arena, newcap));
+    if (!p) return nullptr;
+    obj->m_attr_arena = p;
+    obj->m_attr_arena_cap = newcap;
+  }
+  void* result = obj->m_attr_arena + used;
+  obj->m_attr_arena_used = need;
+  return result;
+}
 
-  int *pAVI = (int *)malloc(sizeof(int));  // new int;
+void S57AttrEnsureArrayCap(S57Obj* obj, const char* acronym, int& n_attr) {
+  if (n_attr >= obj->m_att_array_cap) {
+    int newcap = obj->m_att_array_cap ? obj->m_att_array_cap * 2 : 8;
+    obj->att_array = static_cast<char*>(
+        realloc(obj->att_array, 6 * static_cast<size_t>(newcap)));
+    obj->m_att_array_cap = newcap;
+  }
+  strncpy(obj->att_array + (6 * sizeof(char) * n_attr), acronym, 6);
+  n_attr++;
+}
+}  // namespace
+
+bool S57Obj::AddIntegerAttribute(const char *acronym, int val) {
+  S57attVal *pattValTmp = static_cast<S57attVal*>(
+      S57AttrArenaAlloc(this, sizeof(S57attVal)));
+  if (!pattValTmp) return false;
+  int *pAVI = static_cast<int*>(S57AttrArenaAlloc(this, sizeof(int)));
+  if (!pAVI) return false;
   *pAVI = val;
 
   pattValTmp->valType = OGR_INT;
   pattValTmp->value = pAVI;
 
-  att_array = (char *)realloc(att_array, 6 * (n_attr + 1));
-  strncpy(att_array + (6 * sizeof(char) * n_attr), acronym, 6);
-  n_attr++;
-
+  S57AttrEnsureArrayCap(this, acronym, n_attr);
   attVal->Add(pattValTmp);
 
   if (!strncmp(acronym, "SCAMIN", 6)) Scamin = val;
@@ -252,18 +287,17 @@ bool S57Obj::AddIntegerListAttribute(const char *acronym, int *pval,
 }
 
 bool S57Obj::AddDoubleAttribute(const char *acronym, double val) {
-  S57attVal *pattValTmp = new S57attVal;
-
-  double *pAVI = (double *)malloc(sizeof(double));  // new double;
+  S57attVal *pattValTmp = static_cast<S57attVal*>(
+      S57AttrArenaAlloc(this, sizeof(S57attVal)));
+  if (!pattValTmp) return false;
+  double *pAVI = static_cast<double*>(S57AttrArenaAlloc(this, sizeof(double)));
+  if (!pAVI) return false;
   *pAVI = val;
 
   pattValTmp->valType = OGR_REAL;
   pattValTmp->value = pAVI;
 
-  att_array = (char *)realloc(att_array, 6 * (n_attr + 1));
-  strncpy(att_array + (6 * sizeof(char) * n_attr), acronym, 6);
-  n_attr++;
-
+  S57AttrEnsureArrayCap(this, acronym, n_attr);
   attVal->Add(pattValTmp);
 
   return true;
@@ -275,18 +309,18 @@ bool S57Obj::AddDoubleListAttribute(const char *acronym, double *pval,
 }
 
 bool S57Obj::AddStringAttribute(const char *acronym, char *val) {
-  S57attVal *pattValTmp = new S57attVal;
-
-  char *pAVS = (char *)malloc(strlen(val) + 1);  // new string
-  strcpy(pAVS, val);
+  size_t len = strlen(val) + 1;
+  S57attVal *pattValTmp = static_cast<S57attVal*>(
+      S57AttrArenaAlloc(this, sizeof(S57attVal)));
+  if (!pattValTmp) return false;
+  char *pAVS = static_cast<char*>(S57AttrArenaAlloc(this, len));
+  if (!pAVS) return false;
+  memcpy(pAVS, val, len);
 
   pattValTmp->valType = OGR_STR;
   pattValTmp->value = pAVS;
 
-  att_array = (char *)realloc(att_array, 6 * (n_attr + 1));
-  strncpy(att_array + (6 * sizeof(char) * n_attr), acronym, 6);
-  n_attr++;
-
+  S57AttrEnsureArrayCap(this, acronym, n_attr);
   attVal->Add(pattValTmp);
 
   return true;
