@@ -27,6 +27,8 @@
 #include <stdlib.h>
 #include <math.h>
 #include <time.h>
+#include <functional>
+#include <queue>
 
 #ifdef __MINGW32__
 #undef IPV6STRICT  // mingw FTBS fix:  missing struct ip_mreq
@@ -815,23 +817,34 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
 
   int drawit = 0;
   wxPoint TargetPoint, PredPoint;
+  const LLBBox &vpbox = vp.GetBBox();
 
   //   Always draw alert targets, even if they are off the screen
   if (td->n_alert_state == AIS_ALERT_SET) {
     drawit++;
   } else {
+    bool target_visible = vpbox.Contains(td->Lat, td->Lon);
     //    Is target in Vpoint?
-    if (vp.GetBBox().Contains(td->Lat, td->Lon))
+    if (target_visible)
       drawit++;  // yep
     else {
       //  If AIS tracks are shown, is the first point of the track on-screen?
       if (1 /*g_bAISShowTracks*/ && td->b_show_track) {
         if (td->m_ptrack.size() > 0) {
           const AISTargetTrackPoint &ptrack_point = td->m_ptrack.front();
-          if (vp.GetBBox().Contains(ptrack_point.m_lat, ptrack_point.m_lon))
+          if (vpbox.Contains(ptrack_point.m_lat, ptrack_point.m_lon))
             drawit++;
         }
       }
+    }
+
+    // Cheap bounding-box reject before the geodesic prediction.  A target
+    // farther than its COG predictor length from the viewport cannot have its
+    // icon or predictor line intersect the viewport.
+    if (!target_visible && drawit == 0) {
+      double pred_nm = target_sog * g_ShowCOG_Mins / 60.;
+      double margin_deg = pred_nm / 60. + 0.001;
+      if (!vpbox.ContainsMarge(td->Lat, td->Lon, margin_deg)) return;
     }
   }
 
@@ -843,14 +856,14 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
                      target_sog * g_ShowCOG_Mins / 60., &pred_lat, &pred_lon);
 
   //    Is predicted point in the VPoint?
-  if (vp.GetBBox().Contains(pred_lat, pred_lon))
+  if (vpbox.Contains(pred_lat, pred_lon))
     drawit++;  // yep
   else {
     LLBBox box;
     box.SetFromSegment(td->Lat, td->Lon, pred_lat, pred_lon);
     // And one more test to catch the case where target COG line crosses the
     // screen, but the target itself and its pred point are both off-screen
-    if (!vp.GetBBox().IntersectOut(box)) drawit++;
+    if (!vpbox.IntersectOut(box)) drawit++;
   }
 
   //    Do the draw if conditions indicate
@@ -1865,90 +1878,69 @@ void AISDraw(ocpnDC &dc, ViewPort &vp, ChartCanvas *cp) {
     go = true;
   }
 
-  if (go) {
-    for (const auto &it : current_targets) {
-      // calculate the importancefactor for each target
-      auto td = it.second;
-      double So, Cpa, Rang, Siz = 0.0;
-      So = g_ScaledNumWeightSOG / 12 *
-           td->SOG;  // 0 - 12 knts gives 0 - g_ScaledNumWeightSOG weight
+  const bool attenuate = cp != NULL && cp->GetAttenAIS();
+  const LLBBox &vpbox = vp.GetBBox();
+  // Small min-heap keeping the K highest in-viewport importance values.
+  std::priority_queue<float, std::vector<float>, std::greater<float>> top_imp;
+  std::vector<AisTargetData *> slow_targets, fast_targets, special_targets;
+  slow_targets.reserve(current_targets.size());
+  fast_targets.reserve(current_targets.size());
+  special_targets.reserve(current_targets.size());
+
+  // One pass: compute importance and classify draw order.  Fast/GPSGate/DSC
+  // targets are drawn last so slower vessels are not obscured.
+  for (const auto &it : current_targets) {
+    AisTargetData *td = it.second.get();
+    if (!td) continue;
+    if (go) {
+      double So = g_ScaledNumWeightSOG / 12 * td->SOG;
       if (So > g_ScaledNumWeightSOG) So = g_ScaledNumWeightSOG;
 
+      double Cpa;
       if (td->bCPA_Valid) {
         Cpa = g_ScaledNumWeightCPA - g_ScaledNumWeightCPA / 4 * td->CPA;
-        // if TCPA is positief (target is coming closer), make weight of CPA
-        // bigger
         if (td->TCPA > .0) Cpa = Cpa + Cpa * g_ScaledNumWeightTCPA / 100;
-        if (Cpa < .0) Cpa = .0;  // if CPA is > 4
+        if (Cpa < .0) Cpa = .0;
       } else
         Cpa = .0;
 
-      Rang = g_ScaledNumWeightRange / 10 * td->Range_NM;
+      double Rang = g_ScaledNumWeightRange / 10 * td->Range_NM;
       if (Rang > g_ScaledNumWeightRange) Rang = g_ScaledNumWeightRange;
       Rang = g_ScaledNumWeightRange - Rang;
 
-      Siz = g_ScaledNumWeightSizeOfT / 30 * (td->DimA + td->DimB);
+      double Siz = g_ScaledNumWeightSizeOfT / 30 * (td->DimA + td->DimB);
       if (Siz > g_ScaledNumWeightSizeOfT) Siz = g_ScaledNumWeightSizeOfT;
       td->importance = (float)So + Cpa + Rang + Siz;
     }
-  }
 
-  // If needed iterate over all targets, check if they fit in the viewport and
-  // if yes add the importancefactor to a sorted list
-  AISImportanceSwitchPoint = 0.0;
-
-  float *Array = new float[g_ShowScaled_Num];
-  for (int i = 0; i < g_ShowScaled_Num; i++) Array[i] = 0.0;
-
-  int LowestInd = 0;
-  if (cp != NULL) {
-    if (cp->GetAttenAIS()) {
-      for (const auto &it : current_targets) {
-        auto td = it.second;
-        if (vp.GetBBox().Contains(td->Lat, td->Lon)) {
-          if (td->importance > AISImportanceSwitchPoint) {
-            Array[LowestInd] = td->importance;
-
-            AISImportanceSwitchPoint = Array[0];
-            LowestInd = 0;
-            for (int i = 1; i < g_ShowScaled_Num; i++) {
-              if (Array[i] < AISImportanceSwitchPoint) {
-                AISImportanceSwitchPoint = Array[i];
-                LowestInd = i;
-              }
-            }
-          }
-        }
+    if (attenuate && g_ShowScaled_Num > 0 &&
+        vpbox.Contains(td->Lat, td->Lon)) {
+      if ((int)top_imp.size() < g_ShowScaled_Num)
+        top_imp.push(td->importance);
+      else if (td->importance > top_imp.top()) {
+        top_imp.pop();
+        top_imp.push(td->importance);
       }
     }
-  }
-  delete[] Array;
 
-  //    Draw all targets in three pass loop, sorted on SOG, GPSGate & DSC on
+    const bool special =
+        (td->Class == AIS_GPSG_BUDDY) || (td->Class == AIS_DSC);
+    if (special)
+      special_targets.push_back(td);
+    else if (td->SOG < g_SOGminCOG_kts)
+      slow_targets.push_back(td);
+    else
+      fast_targets.push_back(td);
+  }
+
+  AISImportanceSwitchPoint = 0.0;
+  if (attenuate && !top_imp.empty()) AISImportanceSwitchPoint = top_imp.top();
+
+  //    Draw all targets in three categories, sorted on SOG, GPSGate & DSC on
   //    top This way, fast targets are not obscured by slow/stationary targets
-  for (const auto &it : current_targets) {
-    auto td = it.second;
-    if ((td->SOG < g_SOGminCOG_kts) &&
-        !((td->Class == AIS_GPSG_BUDDY) || (td->Class == AIS_DSC))) {
-      AISDrawTarget(td.get(), dc, vp, cp);
-    }
-  }
-
-  for (const auto &it : current_targets) {
-    auto td = it.second;
-    if ((td->SOG >= g_SOGminCOG_kts) &&
-        !((td->Class == AIS_GPSG_BUDDY) || (td->Class == AIS_DSC))) {
-      AISDrawTarget(td.get(), dc, vp,
-                    cp);  // yes this is a doubling of code;(
-      if (td->importance > 0) AISDrawTarget(td.get(), dc, vp, cp);
-    }
-  }
-
-  for (const auto &it : current_targets) {
-    auto td = it.second;
-    if ((td->Class == AIS_GPSG_BUDDY) || (td->Class == AIS_DSC))
-      AISDrawTarget(td.get(), dc, vp, cp);
-  }
+  for (AisTargetData *td : slow_targets) AISDrawTarget(td, dc, vp, cp);
+  for (AisTargetData *td : fast_targets) AISDrawTarget(td, dc, vp, cp);
+  for (AisTargetData *td : special_targets) AISDrawTarget(td, dc, vp, cp);
 }
 
 bool AnyAISTargetsOnscreen(ChartCanvas *cc, ViewPort &vp) {
