@@ -329,6 +329,7 @@ std::unordered_map<wxPenStyle, std::array<wxDash, 2>> glChartCanvas::dash_map =
 
 void glChartCanvas::Init() {
   m_bsetup = false;
+  m_last_shader_vp_matrix_valid = false;
 
   //    m_pParentCanvas = dynamic_cast<ChartCanvas *>( GetParent() );
 
@@ -3837,7 +3838,7 @@ void glChartCanvas::Render() {
       !g_GLOptions.m_bTextureCompressionCaching)
     g_glTextureManager->ClearJobList();
 
-  ocpnDC gldc(*this);
+  ocpnDC &gldc = m_gldc;
 
   int gl_width, gl_height;
   gl_width = m_pParentCanvas->VPoint.pix_width;
@@ -5667,6 +5668,16 @@ void glChartCanvas::onGestureFinishTimerEvent(wxTimerEvent &event) {
 
 void glChartCanvas::configureShaders(ViewPort &vp) {
 #if defined(USE_ANDROID_GLES2) || defined(ocpnUSE_GLSL)
+  if (m_last_shader_vp_matrix_valid &&
+      memcmp(m_last_shader_vp_matrix, vp.vp_matrix_transform,
+             sizeof(m_last_shader_vp_matrix)) == 0) {
+    m_gldc.m_texfont.PrepareShader(vp.pix_width, vp.pix_height, vp.rotation);
+    return;
+  }
+  memcpy(m_last_shader_vp_matrix, vp.vp_matrix_transform,
+         sizeof(m_last_shader_vp_matrix));
+  m_last_shader_vp_matrix_valid = true;
+
   mat4x4 I;
   mat4x4_identity(I);
 
@@ -5759,17 +5770,43 @@ void glChartCanvas::RenderTextures(ocpnDC &dc, float *coords, float *uvCoords,
                                    int nVertex, ViewPort *vp) {
 // #ifdef USE_ANDROID_GLES2
 #if defined(USE_ANDROID_GLES2) || defined(ocpnUSE_GLSL)
-  int nl = nVertex / 4;
-  float *lc = coords;
-  float *luv = uvCoords;
+  const int nl = nVertex / 4;
+  if (nl <= 0) return;
+  GLShaderProgram *shader = ptexture_2D_shader_program[dc.m_canvasIndex];
+  if (!shader) return;
 
-  while (nl) {
-    RenderSingleTexture(dc, lc, luv, vp, 0, 0, 0);
+  shader->Bind();
+  shader->SetUniform1i("uTex", 0);
+  mat4x4 I;
+  mat4x4_identity(I);
+  shader->SetUniformMatrix4fv("TransformMatrix", (GLfloat *)I);
 
-    lc += 8;
-    luv += 8;
-    nl--;
+  // Batch all quads into one triangle-list draw (6 vertices per quad).
+  static const int qi[6] = {0, 1, 2, 1, 2, 3};  // indices into 4 corners
+  std::vector<float> pos;
+  std::vector<float> uv;
+  pos.resize((size_t)nl * 6 * 2);
+  uv.resize((size_t)nl * 6 * 2);
+  // Corner layout per quad in coords/uvCoords: TL(0,1) TR(2,3) BR(4,5) BL(6,7)
+  static const int corner[4] = {0, 2, 6, 4};  // TL, BL, TR, BR
+  for (int q = 0; q < nl; q++) {
+    const float *lc = coords + q * 8;
+    const float *luv = uvCoords + q * 8;
+    float *pc = pos.data() + q * 12;
+    float *pu = uv.data() + q * 12;
+    for (int k = 0; k < 6; k++) {
+      int ci = corner[qi[k]];
+      pc[k * 2] = lc[ci];
+      pc[k * 2 + 1] = lc[ci + 1];
+      pu[k * 2] = luv[ci];
+      pu[k * 2 + 1] = luv[ci + 1];
+    }
   }
+  // Matches RenderSingleTexture's GL_TRIANGLE_STRIP vertex order TL,BL,TR,BR.
+  shader->SetAttributePointerf("aPos", pos.data());
+  shader->SetAttributePointerf("aUV", uv.data());
+  glDrawArrays(GL_TRIANGLES, 0, nl * 6);
+  shader->UnBind();
 
 #else
   glEnableClientState(GL_VERTEX_ARRAY);

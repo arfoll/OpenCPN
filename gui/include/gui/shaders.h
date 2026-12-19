@@ -106,6 +106,26 @@ public:
       return false;
     }
     linked_ = true;
+    // Resolve all hot attribute/uniform locations once at link time.
+    m_attr_position = glGetAttribLocation(programId_, "position");
+    m_attr_aPos = glGetAttribLocation(programId_, "aPos");
+    m_attr_aUV = glGetAttribLocation(programId_, "aUV");
+    ResolveUniform("MVMatrix", m_u_MVMatrix);
+    ResolveUniform("TransformMatrix", m_u_TransformMatrix);
+    ResolveUniform("color", m_u_color);
+    ResolveUniform("uTex", m_u_uTex);
+    ResolveUniform("uViewPort", m_u_uViewPort);
+    ResolveUniform("uLineWidth", m_u_uLineWidth);
+    ResolveUniform("uBlendFactor", m_u_uBlendFactor);
+    ResolveUniform("circle_radius", m_u_circle_radius);
+    ResolveUniform("circle_center", m_u_circle_center);
+    ResolveUniform("circle_color", m_u_circle_color);
+    ResolveUniform("border_color", m_u_border_color);
+    ResolveUniform("border_width", m_u_border_width);
+    ResolveUniform("ring_width", m_u_ring_width);
+    ResolveUniform("sector_1", m_u_sector_1);
+    ResolveUniform("sector_2", m_u_sector_2);
+    ResolveUniform("brightness", m_u_brightness);
     return true;
   }
 
@@ -115,29 +135,29 @@ public:
     glUseProgram(0);
   }
 
-  void SetUniform1f(const std::string &name, float value) {
+  void SetUniform1f(const char *name, float value) {
     GLint loc = getUniformLocation(name);
     glUniform1f(loc, value);
   }
-  void SetUniform2fv(const std::string &name, float *value) {
+  void SetUniform2fv(const char *name, float *value) {
     GLint loc = getUniformLocation(name);
     glUniform2fv(loc, 1, value);
   }
-  void SetUniform4fv(const std::string &name, float *value) {
+  void SetUniform4fv(const char *name, float *value) {
     GLint loc = getUniformLocation(name);
     glUniform4fv(loc, 1, value);
   }
-  void SetUniform1i(const std::string &name, GLint value) {
+  void SetUniform1i(const char *name, GLint value) {
     GLint loc = getUniformLocation(name);
     glUniform1i(loc, value);
   }
-  void SetUniformMatrix4fv(const std::string &name, float *value) {
+  void SetUniformMatrix4fv(const char *name, float *value) {
     GLint matloc = getUniformLocation(name);
     glUniformMatrix4fv(matloc, 1, GL_FALSE, value);
   }
 
   void SetAttributePointerf(const char *name, float *value) {
-    GLint aloc = glGetAttribLocation(programId_, name);
+    GLint aloc = getAttributeLocation(name);
     glVertexAttribPointer(aloc, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
                           value);
     glEnableVertexAttribArray(aloc);
@@ -152,17 +172,58 @@ public:
 
 private:
   std::unordered_map<std::string, GLint> m_uniformLocationCache;
+  std::unordered_map<std::string, GLint> m_attributeLocationCache;
   GLuint programId_;
   bool linked_;
   GLint success;
   GLint linkSuccess;
 
-  GLint getUniformLocation(const std::string &name) {
-    if (m_uniformLocationCache.find(name) != m_uniformLocationCache.end())
-      return m_uniformLocationCache[name];
+  GLint m_attr_position = -1, m_attr_aPos = -1, m_attr_aUV = -1;
+  GLint m_u_MVMatrix = -1, m_u_TransformMatrix = -1, m_u_color = -1;
+  GLint m_u_uTex = -1, m_u_uViewPort = -1, m_u_uLineWidth = -1;
+  GLint m_u_uBlendFactor = -1, m_u_circle_radius = -1;
+  GLint m_u_circle_center = -1, m_u_circle_color = -1;
+  GLint m_u_border_color = -1, m_u_border_width = -1;
+  GLint m_u_ring_width = -1, m_u_sector_1 = -1, m_u_sector_2 = -1;
+  GLint m_u_brightness = -1;
 
-    GLint loc = glGetUniformLocation(programId_, name.c_str());
-    m_uniformLocationCache[name] = loc;
+  void ResolveUniform(const char *name, GLint &slot) {
+    slot = glGetUniformLocation(programId_, name);
+    m_uniformLocationCache.emplace(name, slot);
+  }
+
+  GLint getUniformLocation(const char *name) {
+    if (!strcmp(name, "MVMatrix")) return m_u_MVMatrix;
+    if (!strcmp(name, "TransformMatrix")) return m_u_TransformMatrix;
+    if (!strcmp(name, "color")) return m_u_color;
+    if (!strcmp(name, "uTex")) return m_u_uTex;
+    if (!strcmp(name, "uViewPort")) return m_u_uViewPort;
+    if (!strcmp(name, "uLineWidth")) return m_u_uLineWidth;
+    if (!strcmp(name, "uBlendFactor")) return m_u_uBlendFactor;
+    if (!strcmp(name, "circle_radius")) return m_u_circle_radius;
+    if (!strcmp(name, "circle_center")) return m_u_circle_center;
+    if (!strcmp(name, "circle_color")) return m_u_circle_color;
+    if (!strcmp(name, "border_color")) return m_u_border_color;
+    if (!strcmp(name, "border_width")) return m_u_border_width;
+    if (!strcmp(name, "ring_width")) return m_u_ring_width;
+    if (!strcmp(name, "sector_1")) return m_u_sector_1;
+    if (!strcmp(name, "sector_2")) return m_u_sector_2;
+    if (!strcmp(name, "brightness")) return m_u_brightness;
+    auto it = m_uniformLocationCache.find(name);
+    if (it != m_uniformLocationCache.end()) return it->second;
+    GLint loc = glGetUniformLocation(programId_, name);
+    m_uniformLocationCache.emplace(name, loc);
+    return loc;
+  }
+
+  GLint getAttributeLocation(const char *name) {
+    if (!strcmp(name, "position")) return m_attr_position;
+    if (!strcmp(name, "aPos")) return m_attr_aPos;
+    if (!strcmp(name, "aUV")) return m_attr_aUV;
+    auto it = m_attributeLocationCache.find(name);
+    if (it != m_attributeLocationCache.end()) return it->second;
+    GLint loc = glGetAttribLocation(programId_, name);
+    m_attributeLocationCache.emplace(name, loc);
     return loc;
   }
 };

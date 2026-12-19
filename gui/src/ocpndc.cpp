@@ -637,9 +637,6 @@ void ocpnDC::DrawLine(wxCoord x1, wxCoord y1, wxCoord x2, wxCoord y2,
 
       glLineWidth(wxMax(g_GLMinSymbolLineWidth, m_pen.GetWidth()));
 
-      float fBuf[4];
-      shader->SetAttributePointerf("position", fBuf);
-
       wxDash *dashes;
       int n_dashes = m_pen.GetDashes(&dashes);
       if (n_dashes) {
@@ -659,6 +656,8 @@ void ocpnDC::DrawLine(wxCoord x1, wxCoord y1, wxCoord x2, wxCoord y2,
         lspace = wxMax(lspace, 4.0);
         // lpix = wxMin(lpix, 2000.0);
 
+        std::vector<float> dash_verts;
+        dash_verts.reserve(16);
         while (lrun < lpix) {
           //    Dash
           float xb = xa + ldraw * cosa;
@@ -670,24 +669,20 @@ void ocpnDC::DrawLine(wxCoord x1, wxCoord y1, wxCoord x2, wxCoord y2,
             yb = y2;
           }
 
-          fBuf[0] = xa;
-          fBuf[1] = ya;
-          fBuf[2] = xb;
-          fBuf[3] = yb;
-
-          glDrawArrays(GL_LINES, 0, 2);
+          dash_verts.insert(dash_verts.end(), {xa, ya, xb, yb});
 
           xa = xa + (lspace + ldraw) * cosa;
           ya = ya + (lspace + ldraw) * sina;
           lrun += lspace + ldraw;
         }
+        if (!dash_verts.empty()) {
+          shader->SetAttributePointerf("position", dash_verts.data());
+          glDrawArrays(GL_LINES, 0, (GLsizei)(dash_verts.size() / 2));
+        }
       } else  // not dashed
       {
-        fBuf[0] = x1;
-        fBuf[1] = y1;
-        fBuf[2] = x2;
-        fBuf[3] = y2;
-
+        float fBuf[4] = {(float)x1, (float)y1, (float)x2, (float)y2};
+        shader->SetAttributePointerf("position", fBuf);
         glDrawArrays(GL_LINES, 0, 2);
       }
       shader->UnBind();

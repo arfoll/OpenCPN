@@ -266,6 +266,8 @@ protected:
 
   ViewPort m_cache_vp;
   ChartBase *m_cache_current_ch;
+  float m_last_shader_vp_matrix[16];
+  bool m_last_shader_vp_matrix_valid;
 
   bool m_b_paint_enable;
   int m_in_glpaint;
