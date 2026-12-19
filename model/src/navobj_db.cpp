@@ -41,6 +41,60 @@
 
 static void ReportError(const std::string zmsg);  // forward
 
+namespace {
+// A tiny per-thread prepared-statement cache for statements executed once per
+// track point.  Preparing the same INSERT on every recorded point is pure
+// overhead and shows up clearly on slow ARM/SD-card systems.
+struct CachedStmt {
+  sqlite3* db = nullptr;
+  sqlite3_stmt* stmt = nullptr;
+
+  bool Prepare(sqlite3* d, const char* sql) {
+    if (db != d) {
+      Reset();
+      db = d;
+    }
+    if (!stmt) {
+      if (sqlite3_prepare_v2(d, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        stmt = nullptr;
+        return false;
+      }
+    } else {
+      sqlite3_reset(stmt);
+      sqlite3_clear_bindings(stmt);
+    }
+    return true;
+  }
+  void Reset() {
+    if (stmt) sqlite3_finalize(stmt);
+    stmt = nullptr;
+    db = nullptr;
+  }
+  ~CachedStmt() { Reset(); }
+};
+
+CachedStmt g_insert_track_point;
+CachedStmt g_track_exists;
+
+void ResetStatementCaches(sqlite3* db) {
+  if (g_insert_track_point.db == db) g_insert_track_point.Reset();
+  if (g_track_exists.db == db) g_track_exists.Reset();
+}
+
+void ConfigureDatabase(sqlite3* db) {
+  // WAL + NORMAL avoids an fsync on every recorded track point while still
+  // being crash safe against application crashes (only a power loss can lose
+  // the last transaction).  temp_store=MEMORY keeps temporary indexes off
+  // slow flash.
+  sqlite3_exec(db,
+               "PRAGMA journal_mode = WAL;"
+               "PRAGMA synchronous = NORMAL;"
+               "PRAGMA temp_store = MEMORY;"
+               "PRAGMA foreign_keys = ON;",
+               nullptr, nullptr, nullptr);
+}
+}  // namespace
+
 static bool executeSQL(sqlite3* db, const char* sql) {
   char* errMsg = nullptr;
   if (sqlite3_exec(db, sql, nullptr, nullptr, &errMsg) != SQLITE_OK) {
@@ -170,6 +224,18 @@ bool CreateTables(sqlite3* db) {
         CREATE INDEX IF NOT EXISTS idx_track_points
         ON trk_points (track_guid);
 
+        CREATE INDEX IF NOT EXISTS idx_routepoints_link_point
+        ON routepoints_link (point_guid);
+
+        CREATE INDEX IF NOT EXISTS idx_track_html_links_track
+        ON track_html_links (track_guid);
+
+        CREATE INDEX IF NOT EXISTS idx_route_html_links_route
+        ON route_html_links (route_guid);
+
+        CREATE INDEX IF NOT EXISTS idx_routepoint_html_links_point
+        ON routepoint_html_links (routepoint_guid);
+
         )";
 
   if (!executeSQL(db, create_tables_sql)) return false;
@@ -179,17 +245,15 @@ bool CreateTables(sqlite3* db) {
 
 bool TrackExists(sqlite3* db, const std::string& track_guid) {
   const char* sql = "SELECT 1 FROM tracks WHERE guid = ? LIMIT 1";
-  sqlite3_stmt* stmt;
   bool exists = false;
 
-  if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-    sqlite3_bind_text(stmt, 1, track_guid.c_str(), -1, SQLITE_TRANSIENT);
+  if (g_track_exists.Prepare(db, sql)) {
+    sqlite3_stmt* stmt = g_track_exists.stmt;
+    sqlite3_bind_text(stmt, 1, track_guid.c_str(), -1, SQLITE_STATIC);
 
     if (sqlite3_step(stmt) == SQLITE_ROW) {
       exists = true;  // found a match
     }
-
-    sqlite3_finalize(stmt);
   } else {
     ReportError("TrackExists:prepare");
     return false;
@@ -242,20 +306,18 @@ bool InsertTrackPoint(sqlite3* db, const std::string& track_guid, double lat,
         INSERT INTO trk_points (track_guid, latitude, longitude, timestamp, point_order)
         VALUES (?, ?, ?, ?, ?)
     )";
-  sqlite3_stmt* stmt;
 
-  if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-    sqlite3_bind_text(stmt, 1, track_guid.c_str(), -1, SQLITE_TRANSIENT);
+  if (g_insert_track_point.Prepare(db, sql)) {
+    sqlite3_stmt* stmt = g_insert_track_point.stmt;
+    sqlite3_bind_text(stmt, 1, track_guid.c_str(), -1, SQLITE_STATIC);
     sqlite3_bind_double(stmt, 2, lat);
     sqlite3_bind_double(stmt, 3, lon);
-    sqlite3_bind_text(stmt, 4, timestamp.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 4, timestamp.c_str(), -1, SQLITE_STATIC);
     sqlite3_bind_int(stmt, 5, i_point);
     if (sqlite3_step(stmt) != SQLITE_DONE) {
       ReportError("InsertTrackPoint:step");
-      sqlite3_finalize(stmt);
       return false;
     }
-    sqlite3_finalize(stmt);
   } else {
     return false;
   }
@@ -583,6 +645,8 @@ NavObj_dB::NavObj_dB() {
       return;
     }
 
+    ConfigureDatabase(m_db);
+
     // Create initial database tables
     CreateTables(m_db);
 
@@ -596,7 +660,7 @@ NavObj_dB::NavObj_dB() {
   // Open the existing database file
   int m_open_result = sqlite3_open_v2(db_filename.ToStdString().c_str(), &m_db,
                                       SQLITE_OPEN_READWRITE, NULL);
-  sqlite3_exec(m_db, "PRAGMA foreign_keys = ON;", nullptr, nullptr, nullptr);
+  ConfigureDatabase(m_db);
 
   //  Add any new tables
   CreateTables(m_db);
@@ -604,16 +668,21 @@ NavObj_dB::NavObj_dB() {
 
   m_open_result = sqlite3_open_v2(db_filename.ToStdString().c_str(), &m_db,
                                   SQLITE_OPEN_READWRITE, NULL);
-  sqlite3_exec(m_db, "PRAGMA foreign_keys = ON;", nullptr, nullptr, nullptr);
+  ConfigureDatabase(m_db);
 
   // Init class members
   m_importing = false;
 }
 
-NavObj_dB::~NavObj_dB() { sqlite3_close_v2(m_db); }
+NavObj_dB::~NavObj_dB() {
+  ResetStatementCaches(m_db);
+  if (m_db) sqlite3_close_v2(m_db);
+  m_db = nullptr;
+}
 
 void NavObj_dB::Close() {
-  sqlite3_close_v2(m_db);
+  ResetStatementCaches(m_db);
+  if (m_db) sqlite3_close_v2(m_db);
   m_db = nullptr;
 }
 
