@@ -240,12 +240,13 @@ private:
   size_t _min_scale;
   void DoDrawPolygonFilled(ocpnDC &pnt, ViewPort &vp,
                            const shp::Feature &feature);
-  void DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
-                             const shp::Feature &feature);
+  void DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp, int fid);
   void DrawPolygonFilled(ocpnDC &pnt, ViewPort &vp);
 #ifdef ocpnUSE_GL
   void AddPointToTessList(shp::Point &point, ViewPort &vp, GLUtesselator *tobj,
                           bool idl);
+  std::unordered_map<int, std::vector<float_2Dpt>> _tess_cache;
+  int _tess_cache_mode = -1;
 #endif
 
   /**

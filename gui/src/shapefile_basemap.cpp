@@ -387,11 +387,25 @@ void ShapeBaseChart::AddPointToTessList(shp::Point &point, ViewPort &vp,
 const std::vector<float_2Dpt>& ShapeBaseChart::GetTessellatedFeature(
     int fid, ViewPort& vp) {
 #ifdef ocpnUSE_GL
-  static std::vector<float_2Dpt> result;
-  result.clear();
-  g_pvshp.clear();
   bool idl =
       vp.GetBBox().GetMinLon() <= -180 || vp.GetBBox().GetMaxLon() >= 180;
+  bool lon_flip = idl && vp.m_projection_type != PROJECTION_POLAR &&
+                  vp.m_projection_type != PROJECTION_MERCATOR &&
+                  vp.m_projection_type != PROJECTION_WEB_MERCATOR &&
+                  vp.m_projection_type != PROJECTION_EQUIRECTANGULAR;
+  int mode = lon_flip ? 1 : 0;
+
+  if (!glChartCanvas::HasNormalizedViewPort(vp)) {
+    if (mode != _tess_cache_mode) {
+      _tess_cache.clear();
+      _tess_cache_mode = mode;
+    }
+    auto cached = _tess_cache.find(fid);
+    if (cached != _tess_cache.end()) return cached->second;
+  }
+
+  std::vector<float_2Dpt> result;
+  g_pvshp.clear();
   auto feature = _reader->getFeature(fid);
   auto polygon = static_cast<shp::Polygon*>(feature.getGeometry());
   for (auto& ring : polygon->getRings()) {
@@ -415,7 +429,14 @@ const std::vector<float_2Dpt>& ShapeBaseChart::GetTessellatedFeature(
   }
   result.assign(g_pvshp.begin(), g_pvshp.end());
   g_pvshp.clear();
-  return result;
+
+  if (!glChartCanvas::HasNormalizedViewPort(vp)) {
+    if (_tess_cache.size() >= 4096) _tess_cache.clear();
+    return _tess_cache.emplace(fid, std::move(result)).first->second;
+  }
+  static std::vector<float_2Dpt> uncached;
+  uncached = std::move(result);
+  return uncached;
 #else
   static std::vector<float_2Dpt> empty;
   return empty;
@@ -423,47 +444,10 @@ const std::vector<float_2Dpt>& ShapeBaseChart::GetTessellatedFeature(
 }
 
 void ShapeBaseChart::DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
-                                           const shp::Feature &feature) {
+                                           int fid) {
 #ifdef ocpnUSE_GL
-
-  bool idl =
-      vp.GetBBox().GetMinLon() <= -180 || vp.GetBBox().GetMaxLon() >= 180;
-  auto polygon = static_cast<shp::Polygon *>(feature.getGeometry());
-  for (auto &ring : polygon->getRings()) {
-    size_t cnt{0};
-    GLUtesselator *tobj = gluNewTess();
-
-    gluTessCallback(tobj, GLU_TESS_VERTEX, (_GLUfuncptr)&shpsvertexCallback);
-    gluTessCallback(tobj, GLU_TESS_BEGIN, (_GLUfuncptr)&shpsbeginCallback);
-    gluTessCallback(tobj, GLU_TESS_END, (_GLUfuncptr)&shpsendCallback);
-    gluTessCallback(tobj, GLU_TESS_COMBINE, (_GLUfuncptr)&shpscombineCallback);
-    gluTessCallback(tobj, GLU_TESS_ERROR, (_GLUfuncptr)&shpserrorCallback);
-
-    gluTessNormal(tobj, 0, 0, 1);
-    gluTessProperty(tobj, GLU_TESS_WINDING_RULE, GLU_TESS_WINDING_NONZERO);
-
-    gluTessBeginPolygon(tobj, NULL);
-    gluTessBeginContour(tobj);
-    for (auto &point : ring.getPoints()) {
-      AddPointToTessList(point, vp, tobj, idl);
-      cnt++;
-    }
-    gluTessEndContour(tobj);
-    gluTessEndPolygon(tobj);
-    gluDeleteTess(tobj);
-
-    for (auto ver : g_vertexesshp) delete ver;
-    g_vertexesshp.clear();
-  }
-  float_2Dpt *polyv = new float_2Dpt[g_pvshp.size()];
-  int cnt = 0;
-  for (auto pt : g_pvshp) {
-    polyv[cnt++] = pt;
-  }
-  size_t polycnt = g_pvshp.size();
-  g_pvshp.clear();
-
-  GLuint vbo = 0;
+  const std::vector<float_2Dpt>& polyv = GetTessellatedFeature(fid, vp);
+  size_t polycnt = polyv.size();
 
   //  Build the shader viewport transform matrix
   mat4x4 m, mvp;
@@ -472,10 +456,9 @@ void ShapeBaseChart::DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
                      2.0 / (float)vp.pix_height, 1.0);
   mat4x4_translate_in_place(mvp, -vp.pix_width / 2, vp.pix_height / 2, 0);
 
-  float *pvt = new float[2 * (polycnt)];
+  float *pvt = new float[2 * polycnt];
   for (size_t i = 0; i < polycnt; i++) {
-    float_2Dpt *pc = polyv + i;
-    // wxPoint2DDouble q(pc->y, pc->x);// = vp.GetDoublePixFromLL(pc->y, pc->x);
+    float_2Dpt *pc = const_cast<float_2Dpt*>(&polyv[i]);
     wxPoint2DDouble q = vp.GetDoublePixFromLL(pc->y, pc->x);
 
     pvt[i * 2] = q.m_x;
@@ -497,9 +480,6 @@ void ShapeBaseChart::DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
   glDrawArrays(GL_TRIANGLES, 0, polycnt);
 
   delete[] pvt;
-  delete[] polyv;
-
-  glDeleteBuffers(1, &vbo);
   shader->UnBind();
 #endif  // ocpnUSE_GL
 }
@@ -554,26 +534,24 @@ void ShapeBaseChart::DrawPolygonFilled(ocpnDC &pnt, ViewPort &vp) {
           lon = j - 360;
         }
         for (auto fid : _tiles[LatLonKey(i, lon)]) {
-          auto const &feature = _reader->getFeature(fid);
           if (pnt.GetDC()) {
-            DoDrawPolygonFilled(pnt, vp,
-                                feature);  // Parallelize using std::async?
+            auto const &feature = _reader->getFeature(fid);
+            DoDrawPolygonFilled(pnt, vp, feature);
           } else {
-            DoDrawPolygonFilledGL(pnt, vp,
-                                  feature);  // Parallelize using std::async?
+            DoDrawPolygonFilledGL(pnt, vp, fid);
           }
         }
       }
     }
   } else {
+    int fid = 0;
     for (auto const &feature : *_reader) {
       if (pnt.GetDC()) {
-        DoDrawPolygonFilled(pnt, vp,
-                            feature);  // Parallelize using std::async?
+        DoDrawPolygonFilled(pnt, vp, feature);
       } else {
-        DoDrawPolygonFilledGL(pnt, vp,
-                              feature);  // Parallelize using std::async?
+        DoDrawPolygonFilledGL(pnt, vp, fid);
       }
+      fid++;
     }
   }
 }
