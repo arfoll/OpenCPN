@@ -114,8 +114,56 @@ ViewPort::ViewPort() {
   pix_height = pix_width = 0;
   b_MercatorProjectionOverride = false;
   lat0_cache = NAN;
+  lon0_cache = NAN;
+  proj_cache = -1;
+  rot_cache = NAN;
+  sin_rot_cache = 0.0;
+  cos_rot_cache = 1.0;
+  tm_e_cache = tm_n_cache = 0.0;
+  poly_e_cache = poly_n_cache = 0.0;
+  cache0 = cache1 = 0.0;
   m_projection_type = PROJECTION_MERCATOR;
   m_displayScale = 1.0;
+}
+
+void ViewPort::UpdateTransformCache() {
+  if (rotation != rot_cache) {
+    rot_cache = rotation;
+    if (rotation != 0.0) {
+      sin_rot_cache = sin(rotation);
+      cos_rot_cache = cos(rotation);
+    } else {
+      sin_rot_cache = 0.0;
+      cos_rot_cache = 1.0;
+    }
+  }
+
+  if (clat != lat0_cache || clon != lon0_cache ||
+      m_projection_type != proj_cache) {
+    lat0_cache = clat;
+    lon0_cache = clon;
+    proj_cache = m_projection_type;
+    switch (m_projection_type) {
+      case PROJECTION_MERCATOR:
+      case PROJECTION_WEB_MERCATOR:
+        cache0 = toSMcache_y30(clat);
+        break;
+      case PROJECTION_TRANSVERSE_MERCATOR:
+        toTM(clat, clon, 0., clon, &tm_e_cache, &tm_n_cache);
+        break;
+      case PROJECTION_POLYCONIC:
+        toPOLY(clat, clon, 0., clon, &poly_e_cache, &poly_n_cache);
+        break;
+      case PROJECTION_POLAR:
+        cache0 = toPOLARcache_e(clat);
+        break;
+      case PROJECTION_ORTHOGRAPHIC:
+      case PROJECTION_STEREOGRAPHIC:
+      case PROJECTION_GNOMONIC:
+        cache_phi0(clat, &cache0, &cache1);
+        break;
+    }
+  }
 }
 
 void ViewPort::SetPixelScale(double scale) { m_displayScale = scale; }
@@ -150,24 +198,7 @@ wxPoint2DDouble ViewPort::GetDoublePixFromLL(double lat, double lon) {
       xlon += 360.;
   }
 
-  // update cache of trig functions used for projections
-  if (clat != lat0_cache) {
-    lat0_cache = clat;
-    switch (m_projection_type) {
-      case PROJECTION_MERCATOR:
-      case PROJECTION_WEB_MERCATOR:
-        cache0 = toSMcache_y30(clat);
-        break;
-      case PROJECTION_POLAR:
-        cache0 = toPOLARcache_e(clat);
-        break;
-      case PROJECTION_ORTHOGRAPHIC:
-      case PROJECTION_STEREOGRAPHIC:
-      case PROJECTION_GNOMONIC:
-        cache_phi0(clat, &cache0, &cache1);
-        break;
-    }
-  }
+  UpdateTransformCache();
 
   switch (m_projection_type) {
     case PROJECTION_MERCATOR:
@@ -180,26 +211,21 @@ wxPoint2DDouble ViewPort::GetDoublePixFromLL(double lat, double lon) {
       //    And eastings as though the projection point is midscreen.
 
       double tmeasting, tmnorthing;
-      double tmceasting, tmcnorthing;
-      toTM(clat, clon, 0., clon, &tmceasting, &tmcnorthing);
       toTM(lat, xlon, 0., clon, &tmeasting, &tmnorthing);
 
-      northing = tmnorthing - tmcnorthing;
-      easting = tmeasting - tmceasting;
+      northing = tmnorthing - tm_n_cache;
+      easting = tmeasting - tm_e_cache;
       break;
 
     case PROJECTION_POLYCONIC:
 
       //    We calculate northings as referenced to the equator
       //    And eastings as though the projection point is midscreen.
-      double pceasting, pcnorthing;
-      toPOLY(clat, clon, 0., clon, &pceasting, &pcnorthing);
-
       double peasting, pnorthing;
       toPOLY(lat, xlon, 0., clon, &peasting, &pnorthing);
 
       easting = peasting;
-      northing = pnorthing - pcnorthing;
+      northing = pnorthing - poly_n_cache;
       break;
 
     case PROJECTION_ORTHOGRAPHIC:
@@ -235,11 +261,9 @@ wxPoint2DDouble ViewPort::GetDoublePixFromLL(double lat, double lon) {
   double dyr = npix;
 
   //    Apply VP Rotation
-  double angle = rotation;
-
-  if (angle) {
-    dxr = epix * cos(angle) + npix * sin(angle);
-    dyr = npix * cos(angle) - epix * sin(angle);
+  if (rotation) {
+    dxr = epix * cos_rot_cache + npix * sin_rot_cache;
+    dyr = npix * cos_rot_cache - epix * sin_rot_cache;
   }
   double x = (pix_width / 2.0) + dxr;
   double y = (pix_height / 2.0) - dyr;
@@ -263,12 +287,12 @@ void ViewPort::GetLLFromPix(const wxPoint2DDouble &p, double *lat,
   double xpr = dx;
   double ypr = dy;
 
-  //    Apply VP Rotation
-  double angle = rotation;
+  UpdateTransformCache();
 
-  if (angle) {
-    xpr = (dx * cos(angle)) - (dy * sin(angle));
-    ypr = (dy * cos(angle)) + (dx * sin(angle));
+  //    Apply VP Rotation
+  if (rotation) {
+    xpr = (dx * cos_rot_cache) - (dy * sin_rot_cache);
+    ypr = (dy * cos_rot_cache) + (dx * sin_rot_cache);
   }
   double d_east = xpr / view_scale_ppm;
   double d_north = ypr / view_scale_ppm;
@@ -284,17 +308,11 @@ void ViewPort::GetLLFromPix(const wxPoint2DDouble &p, double *lat,
       break;
 
     case PROJECTION_TRANSVERSE_MERCATOR: {
-      double tmceasting, tmcnorthing;
-      toTM(clat, clon, 0., clon, &tmceasting, &tmcnorthing);
-
-      fromTM(d_east, d_north + tmcnorthing, 0., clon, &slat, &slon);
+      fromTM(d_east, d_north + tm_n_cache, 0., clon, &slat, &slon);
     } break;
 
     case PROJECTION_POLYCONIC: {
-      double polyeasting, polynorthing;
-      toPOLY(clat, clon, 0., clon, &polyeasting, &polynorthing);
-
-      fromPOLY(d_east, d_north + polynorthing, 0., clon, &slat, &slon);
+      fromPOLY(d_east, d_north + poly_n_cache, 0., clon, &slat, &slon);
     } break;
 
     case PROJECTION_ORTHOGRAPHIC:

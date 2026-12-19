@@ -189,7 +189,11 @@ public:
                      double lonmax);
 
   bool ContainsIDL();
-  void InvalidateTransformCache() { lat0_cache = NAN; }
+  void InvalidateTransformCache() {
+    lat0_cache = NAN;
+    lon0_cache = NAN;
+    proj_cache = -1;
+  }
   void SetVPTransformMatrix();
 
   //  Generic
@@ -263,7 +267,11 @@ private:
 
   bool bValid;  // This VP is valid
 
-  double lat0_cache, cache0, cache1;
+  double lat0_cache, lon0_cache, cache0, cache1;
+  int proj_cache;
+  double rot_cache, sin_rot_cache, cos_rot_cache;
+  double tm_e_cache, tm_n_cache, poly_e_cache, poly_n_cache;
+  void UpdateTransformCache();
 
   /** The ratio of physical pixel to logical pixels. */
   double m_displayScale;
