@@ -247,6 +247,7 @@ private:
                           bool idl);
   std::unordered_map<int, std::vector<float_2Dpt>> _tess_cache;
   int _tess_cache_mode = -1;
+  std::vector<float> _draw_buffer;
 #endif
 
   /**

@@ -4281,11 +4281,8 @@ void glChartCanvas::Render() {
     coords[6] = 0;
     coords[7] = sy;
 
-    wxColour color = GetGlobalColor("NODTA");
-    glClearColor(color.Red() / 256., color.Green() / 256., color.Blue() / 256.,
-                 1.0);
-    glClear(GL_COLOR_BUFFER_BIT);
-
+    // The FBO texture covers the full viewport opaquely; a preceding
+    // fullscreen glClear is pure fill-rate waste (especially tile-based GPUs).
     RenderTextures(gldc, coords, uv, 4, m_pParentCanvas->GetpVP());
 #endif
 

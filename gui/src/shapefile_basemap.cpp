@@ -456,7 +456,8 @@ void ShapeBaseChart::DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
                      2.0 / (float)vp.pix_height, 1.0);
   mat4x4_translate_in_place(mvp, -vp.pix_width / 2, vp.pix_height / 2, 0);
 
-  float *pvt = new float[2 * polycnt];
+  _draw_buffer.resize(2 * polycnt);
+  float *pvt = _draw_buffer.data();
   for (size_t i = 0; i < polycnt; i++) {
     float_2Dpt *pc = const_cast<float_2Dpt*>(&polyv[i]);
     wxPoint2DDouble q = vp.GetDoublePixFromLL(pc->y, pc->x);
@@ -479,7 +480,6 @@ void ShapeBaseChart::DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
 
   glDrawArrays(GL_TRIANGLES, 0, polycnt);
 
-  delete[] pvt;
   shader->UnBind();
 #endif  // ocpnUSE_GL
 }

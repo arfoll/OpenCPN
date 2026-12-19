@@ -93,7 +93,7 @@ static const GLchar *circle_filled_vertex_shader_source =
     "}\n";
 
 static const GLchar *circle_filled_fragment_shader_source =
-    "precision highp float;\n"
+    "precision mediump float;\n"
     "uniform float border_width;\n"
     "uniform float circle_radius;\n"
     "uniform vec4 circle_color;\n"
@@ -176,7 +176,7 @@ static const GLchar *ring_vertex_shader_source =
     "}\n";
 
 static const GLchar *ring_fragment_shader_source =
-    "precision highp float;\n"
+    "precision mediump float;\n"
     "uniform float border_width;\n"
     "uniform float circle_radius;\n"
     "uniform float ring_width;\n"
