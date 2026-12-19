@@ -2883,6 +2883,11 @@ if (NOT TARGET uninstall)
 endif ()
 
 add_subdirectory(model)
+
+option(OCPN_BUILD_BENCH "Build performance benchmark" ON)
+if (OCPN_BUILD_BENCH AND NOT QT_ANDROID)
+  add_subdirectory(bench)
+endif ()
 target_link_libraries(${PACKAGE_NAME} PUBLIC ocpn::model-src ocpn::model)
 
 set(OCPN_TEST_ERROR_BEHAVIOR "ANY" CACHE STRING
