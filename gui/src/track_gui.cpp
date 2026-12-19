@@ -100,7 +100,8 @@ void TrackGui::Finalize() {
 
         int left = i << level;
         int right = wxMin(left + (1 << level), m_track.TrackPoints.size() - 1);
-        new_level[i].m_scale = m_track.ComputeScale(left, right);
+        new_level[i].m_scale =
+            m_track.ComputeScaleFromBox(new_level[i].m_box, left, right);
       }
     }
     m_track.SubTracks.push_back(new_level);

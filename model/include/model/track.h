@@ -205,6 +205,7 @@ protected:
 private:
   void Finalize();
   double ComputeScale(int left, int right);
+  double ComputeScaleFromBox(const LLBBox &box, int left, int right);
   void InsertSubTracks(LLBBox &box, int level, int pos);
   //
   //  void AddPointToList(ChartCanvas *cc,

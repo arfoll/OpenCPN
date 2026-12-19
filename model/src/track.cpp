@@ -537,10 +537,6 @@ double Track::ComputeScale(int left, int right) {
 
   double lengthSquared = bx * bx + by * by;
 
-  // avoid this calculation for large distances... slight optimization
-  // at building with expense rendering zoomed out. is it needed?
-  if (lengthSquared > 3) return INFINITY;
-
   if (lengthSquared == 0.0) {
     for (int i = left + 1; i < right; i++) {
       double lat = TrackPoints[i]->m_lat, lon = TrackPoints[i]->m_lon;
@@ -580,6 +576,48 @@ double Track::ComputeScale(int left, int right) {
   return max_dist * mult * mult;
 }
 
+/* Conservative O(1) scale estimate from a subtrack bounding box: the maximum
+   distance of the box corners to the chord between the subtrack endpoints.
+   This keeps long tracks hierarchical when zoomed out and makes incremental
+   appends O(log n) instead of O(n) per level. */
+double Track::ComputeScaleFromBox(const LLBBox &box, int left, int right) {
+  const double z = WGS84_semimajor_axis_meters * mercator_k0;
+  const double mult = DEGREE * z;
+  double lata = TrackPoints[left]->m_lat, lona = TrackPoints[left]->m_lon;
+  double latb = TrackPoints[right]->m_lat, lonb = TrackPoints[right]->m_lon;
+  double bx = heading_diff(lonb - lona), by = latb - lata;
+  double invLengthSquared = bx * bx + by * by;
+  if (invLengthSquared > 0.0) invLengthSquared = 1.0 / invLengthSquared;
+
+  const double lons[4] = {box.GetMinLon(), box.GetMaxLon(),
+                          box.GetMinLon(), box.GetMaxLon()};
+  const double lats[4] = {box.GetMinLat(), box.GetMinLat(),
+                          box.GetMaxLat(), box.GetMaxLat()};
+  double max_dist = 0;
+  for (int i = 0; i < 4; i++) {
+    double vx = heading_diff(lons[i] - lona), vy = lats[i] - lata;
+    double dist;
+    if (bx == 0.0 && by == 0.0) {
+      dist = vx * vx + vy * vy;
+    } else {
+      double t = (vx * bx + vy * by) * invLengthSquared;
+      if (t < 0.0)
+        dist = vx * vx + vy * vy;
+      else if (t > 1.0) {
+        double wx = heading_diff(lona - lons[i]);
+        double wy = lata - lats[i];
+        dist = wx * wx + wy * wy;
+      } else {
+        double projx = vx - t * bx;
+        double projy = vy - t * by;
+        dist = projx * projx + projy * projy;
+      }
+    }
+    if (dist > max_dist) max_dist = dist;
+  }
+  return max_dist * mult * mult;
+}
+
 /* Add a point to a track, should be iterated
    on to build up a track from data.  If a track
    is being slowing enlarged, see AddPointFinalized below */
@@ -616,7 +654,8 @@ void Track::Finalize() {
 
         int left = i << level;
         int right = wxMin(left + (1 << level), TrackPoints.size() - 1);
-        new_level[i].m_scale = ComputeScale(left, right);
+        new_level[i].m_scale =
+            ComputeScaleFromBox(new_level[i].m_box, left, right);
       }
     }
     SubTracks.push_back(new_level);
@@ -649,7 +688,8 @@ void Track::InsertSubTracks(LLBBox &box, int level, int pos) {
   else {
     int left = pos << level;
     int right = wxMin(left + (1 << level), TrackPoints.size() - 1);
-    SubTracks[level][pos].m_scale = ComputeScale(left, right);
+    SubTracks[level][pos].m_scale =
+        ComputeScaleFromBox(SubTracks[level][pos].m_box, left, right);
   }
 
   if (pos > 0) InsertSubTracks(box, level + 1, pos >> 1);
