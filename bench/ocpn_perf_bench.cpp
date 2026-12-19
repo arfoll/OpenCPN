@@ -240,10 +240,12 @@ double BenchSelectHit(int n_segments, int n_points, int queries) {
   TrackPoint* p1 = reinterpret_cast<TrackPoint*>(storage);
   TrackPoint* p2 = reinterpret_cast<TrackPoint*>(storage + 1);
   for (int i = 0; i < n_segments; i++) {
-    float lat1 = 48.1f + (i % 1000) * 0.00001f;
-    float lon1 = -123.4f + (i / 1000) * 0.000001f;
-    float lat2 = 48.1f + ((i + 1) % 1000) * 0.00001f;
-    float lon2 = -123.4f + ((i + 1) / 1000) * 0.000001f;
+    // Spread a harbor-sized track across ~0.1 x 0.04 degrees as short 10m
+    // segments, matching a dense S-57 / track selection workload.
+    float lat1 = 48.1f + (i % 1000) * 0.0001f;
+    float lon1 = -123.4f + (i / 1000) * 0.001f;
+    float lat2 = 48.1f + ((i + 1) % 1000) * 0.0001f;
+    float lon2 = -123.4f + ((i + 1) / 1000) * 0.001f;
     select.AddSelectableTrackSegment(lat1, lon1, lat2, lon2, p1, p2, &dummy);
   }
   for (int i = 1; i < n_points; i++) {
@@ -256,14 +258,14 @@ double BenchSelectHit(int n_segments, int n_points, int queries) {
   volatile int found = 0;
   // warm-up
   for (int q = 0; q < 10; q++) {
-    found += select.FindSelection(ctx, 48.1005f, -123.39f,
+    found += select.FindSelection(ctx, 48.145f, -123.37f,
                                   SELTYPE_TRACKSEGMENT) != nullptr;
   }
 
   auto t0 = Clock::now();
   for (int q = 0; q < queries; q++) {
-    float lat = 48.1005f + (q % 7) * 0.0001f;
-    float lon = -123.39f + (q % 5) * 776e-8f;
+    float lat = 48.145f + (q % 7) * 0.01f;
+    float lon = -123.39f + (q % 5) * 0.002f;
     found +=
         select.FindSelection(ctx, lat, lon, SELTYPE_TRACKSEGMENT) != nullptr;
     found += select.FindSelection(ctx, lat, lon, SELTYPE_TIDEPOINT) != nullptr;

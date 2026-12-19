@@ -44,6 +44,7 @@ public:
   void *m_pData2;
   void *m_pData3;
   int m_Data4;
+  unsigned m_seen_stamp = 0;
 };
 
 using SelectableItemList = std::list<SelectItem *>;

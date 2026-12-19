@@ -24,6 +24,10 @@
 #ifndef SELECT_H_
 #define SELECT_H_
 
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
 #include "select_item.h"
 
 #include "model/track.h"
@@ -109,10 +113,20 @@ public:
 private:
   // FIXME (leamas?) this is not model stuff.
   void CalcSelectRadius(SelectCtx &ctx);
+  void EnsureIndex();
+  void CollectCandidates(float slat, float slon, bool segments);
 
   SelectableItemList *pSelectList;
   int pixelRadius;
   float selectRadius;
+
+  using Grid = std::unordered_map<int64_t, std::vector<SelectItem*>>;
+  Grid m_point_grid;
+  Grid m_segment_grid;
+  std::vector<SelectItem*> m_large_items;
+  std::vector<SelectItem*> m_candidates;
+  bool m_index_dirty = true;
+  unsigned m_seen_stamp = 1;
 };
 
 #endif  // SELECT_H_

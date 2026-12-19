@@ -21,6 +21,9 @@
  * Implement select.h -- selected route, segment, waypoint, etc. abstraction.
  */
 
+#include <cmath>
+#include <algorithm>
+
 #include <wx/list.h>
 #include <wx/gdicmn.h>
 
@@ -61,6 +64,7 @@ bool Select::IsSelectableRoutePointValid(RoutePoint *pRoutePoint) {
 
 bool Select::AddSelectableRoutePoint(float slat, float slon,
                                      RoutePoint *pRoutePointAdd) {
+  m_index_dirty = true;
   SelectItem *pSelItem = new SelectItem;
   pSelItem->m_slat = slat;
   pSelItem->m_slon = slon;
@@ -82,6 +86,7 @@ bool Select::AddSelectableRouteSegment(float slat1, float slon1, float slat2,
                                        float slon2, RoutePoint *pRoutePointAdd1,
                                        RoutePoint *pRoutePointAdd2,
                                        Route *pRoute) {
+  m_index_dirty = true;
   SelectItem *pSelItem = new SelectItem;
   pSelItem->m_slat = slat1;
   pSelItem->m_slon = slon1;
@@ -102,6 +107,7 @@ bool Select::AddSelectableRouteSegment(float slat1, float slon1, float slat2,
 }
 
 bool Select::DeleteAllSelectableRouteSegments(Route *pr) {
+  m_index_dirty = true;
   auto removed_begin = std::remove_if(
       pSelectList->begin(), pSelectList->end(), [pr](SelectItem *si) {
         bool is_pr = (Route *)si->m_pData3 == pr;
@@ -113,6 +119,7 @@ bool Select::DeleteAllSelectableRouteSegments(Route *pr) {
 }
 
 bool Select::DeleteAllSelectableRoutePoints(Route *pr) {
+  m_index_dirty = true;
   SelectItem *pFindSel;
 
   //    Iterate on the select list
@@ -145,6 +152,7 @@ bool Select::DeleteAllSelectableRoutePoints(Route *pr) {
 }
 
 bool Select::AddAllSelectableRoutePoints(Route *pr) {
+  m_index_dirty = true;
   if (pr->pRoutePointList->size()) {
     for (RoutePoint *prp : *pr->pRoutePointList) {
       AddSelectableRoutePoint(prp->m_lat, prp->m_lon, prp);
@@ -155,6 +163,7 @@ bool Select::AddAllSelectableRoutePoints(Route *pr) {
 }
 
 bool Select::AddAllSelectableRouteSegments(Route *pr) {
+  m_index_dirty = true;
   wxPoint rpt, rptn;
   float slat1, slon1, slat2, slon2;
 
@@ -180,6 +189,7 @@ bool Select::AddAllSelectableRouteSegments(Route *pr) {
 }
 
 bool Select::AddAllSelectableTrackSegments(Track *pr) {
+  m_index_dirty = true;
   wxPoint rpt, rptn;
   float slat1, slon1, slat2, slon2;
 
@@ -205,6 +215,7 @@ bool Select::AddAllSelectableTrackSegments(Track *pr) {
 }
 
 bool Select::UpdateSelectableRouteSegments(RoutePoint *prp) {
+  m_index_dirty = true;
   bool ret = false;
   for (SelectItem *pFindSel : *pSelectList) {
     if (pFindSel->m_seltype == SELTYPE_ROUTESEGMENT) {
@@ -225,6 +236,7 @@ bool Select::UpdateSelectableRouteSegments(RoutePoint *prp) {
 
 SelectItem *Select::AddSelectablePoint(float slat, float slon,
                                        const void *pdata, int fseltype) {
+  m_index_dirty = true;
   SelectItem *pSelItem = new SelectItem;
   if (pSelItem) {
     pSelItem->m_slat = slat;
@@ -249,6 +261,7 @@ bool Select::DeleteAllPoints( void )
 */
 
 bool Select::DeleteSelectablePoint(void *pdata, int SeltypeToDelete) {
+  m_index_dirty = true;
   if (!pdata) return false;
 
   auto removed_begin =
@@ -268,6 +281,7 @@ bool Select::DeleteSelectablePoint(void *pdata, int SeltypeToDelete) {
 }
 
 bool Select::DeleteAllSelectableTypePoints(int SeltypeToDelete) {
+  m_index_dirty = true;
   auto removed_begin =
       std::remove_if(pSelectList->begin(), pSelectList->end(),
                      [SeltypeToDelete](SelectItem *si) {
@@ -285,6 +299,7 @@ bool Select::DeleteAllSelectableTypePoints(int SeltypeToDelete) {
 }
 
 bool Select::DeleteSelectableRoutePoint(RoutePoint *prp) {
+  m_index_dirty = true;
   if (!prp) return false;
   auto *pFindSel = (SelectItem *)prp->GetSelectNode();
   if (pFindSel) {
@@ -300,6 +315,7 @@ bool Select::DeleteSelectableRoutePoint(RoutePoint *prp) {
 
 bool Select::ModifySelectablePoint(float lat, float lon, void *data,
                                    int SeltypeToModify) {
+  m_index_dirty = true;
   SelectItem *pFindSel;
 
   //    Iterate on the list
@@ -319,6 +335,7 @@ bool Select::AddSelectableTrackSegment(float slat1, float slon1, float slat2,
                                        float slon2, TrackPoint *pTrackPointAdd1,
                                        TrackPoint *pTrackPointAdd2,
                                        Track *pTrack) {
+  m_index_dirty = true;
   SelectItem *pSelItem = new SelectItem;
   pSelItem->m_slat = slat1;
   pSelItem->m_slon = slon1;
@@ -339,6 +356,7 @@ bool Select::AddSelectableTrackSegment(float slat1, float slon1, float slat2,
 }
 
 bool Select::DeleteAllSelectableTrackSegments(Track *pt) {
+  m_index_dirty = true;
   auto removed_begin = std::remove_if(
       pSelectList->begin(), pSelectList->end(), [pt](SelectItem *si) {
         bool is_victim = si->m_seltype == SELTYPE_TRACKSEGMENT &&
@@ -351,6 +369,7 @@ bool Select::DeleteAllSelectableTrackSegments(Track *pt) {
 }
 
 bool Select::DeletePointSelectableTrackSegments(TrackPoint *pt) {
+  m_index_dirty = true;
   auto removed_begin = std::remove_if(
       pSelectList->begin(), pSelectList->end(), [pt](SelectItem *si) {
         bool is_victim = si->m_seltype == SELTYPE_TRACKSEGMENT &&
@@ -428,15 +447,112 @@ void Select::CalcSelectRadius(SelectCtx &ctx) {
   selectRadius = pixelRadius / (ctx.scale * 1852 * 60);
 }
 
+namespace {
+constexpr double kSelectGridCell = 0.001;  // degrees
+
+inline int64_t SelectCellKey(int x, int y) {
+  return (static_cast<int64_t>(static_cast<uint32_t>(x)) << 32) |
+         static_cast<uint32_t>(y);
+}
+}  // namespace
+
+void Select::EnsureIndex() {
+  if (!m_index_dirty) return;
+  m_point_grid.clear();
+  m_segment_grid.clear();
+  m_large_items.clear();
+
+  const double max_cells_per_item = 64.0;
+  for (SelectItem* item : *pSelectList) {
+    if (!item) continue;
+    bool is_segment = item->m_seltype == SELTYPE_ROUTESEGMENT ||
+                      item->m_seltype == SELTYPE_TRACKSEGMENT;
+    if (!is_segment) {
+      if (std::isfinite(item->m_slat) && std::isfinite(item->m_slon) &&
+          item->m_slat >= -90.0 && item->m_slat <= 90.0 &&
+          item->m_slon >= -360.0 && item->m_slon <= 360.0) {
+        int cx = static_cast<int>(std::floor(item->m_slon / kSelectGridCell));
+        int cy = static_cast<int>(std::floor(item->m_slat / kSelectGridCell));
+        m_point_grid[SelectCellKey(cx, cy)].push_back(item);
+      } else {
+        m_large_items.push_back(item);
+      }
+      continue;
+    }
+
+    float lat1 = item->m_slat, lat2 = item->m_slat2;
+    float lon1 = item->m_slon, lon2 = item->m_slon2;
+    if (!std::isfinite(lat1) || !std::isfinite(lat2) ||
+        !std::isfinite(lon1) || !std::isfinite(lon2)) {
+      m_large_items.push_back(item);
+      continue;
+    }
+    double minlat = std::min(lat1, lat2), maxlat = std::max(lat1, lat2);
+    double minlon = std::min(lon1, lon2), maxlon = std::max(lon1, lon2);
+    int minx = static_cast<int>(std::floor(minlon / kSelectGridCell));
+    int maxx = static_cast<int>(std::floor(maxlon / kSelectGridCell));
+    int miny = static_cast<int>(std::floor(minlat / kSelectGridCell));
+    int maxy = static_cast<int>(std::floor(maxlat / kSelectGridCell));
+    double nx = maxx - minx + 1.0, ny = maxy - miny + 1.0;
+    if (nx * ny > max_cells_per_item) {
+      m_large_items.push_back(item);
+      continue;
+    }
+    for (int y = miny; y <= maxy; y++)
+      for (int x = minx; x <= maxx; x++)
+        m_segment_grid[SelectCellKey(x, y)].push_back(item);
+  }
+  m_index_dirty = false;
+}
+
+void Select::CollectCandidates(float slat, float slon, bool segments) {
+  EnsureIndex();
+  m_candidates.clear();
+  if (++m_seen_stamp == 0) {
+    for (SelectItem* item : *pSelectList) item->m_seen_stamp = 0;
+    m_seen_stamp = 1;
+  }
+
+  if (!std::isfinite(slat) || !std::isfinite(slon)) return;
+  const double r = selectRadius;
+  int minx = static_cast<int>(std::floor((slon - r) / kSelectGridCell));
+  int maxx = static_cast<int>(std::floor((slon + r) / kSelectGridCell));
+  int miny = static_cast<int>(std::floor((slat - r) / kSelectGridCell));
+  int maxy = static_cast<int>(std::floor((slat + r) / kSelectGridCell));
+  double nx = maxx - minx + 1.0, ny = maxy - miny + 1.0;
+  Grid& grid = segments ? m_segment_grid : m_point_grid;
+
+  auto add_item = [&](SelectItem* item) {
+    if (item->m_seen_stamp == m_seen_stamp) return;
+    item->m_seen_stamp = m_seen_stamp;
+    m_candidates.push_back(item);
+  };
+
+  if (nx * ny > 16384.0) {
+    for (SelectItem* item : *pSelectList) add_item(item);
+    return;
+  }
+  for (int y = miny; y <= maxy; y++)
+    for (int x = minx; x <= maxx; x++) {
+      auto it = grid.find(SelectCellKey(x, y));
+      if (it == grid.end()) continue;
+      for (SelectItem* item : it->second) add_item(item);
+    }
+  for (SelectItem* item : m_large_items) add_item(item);
+}
+
 SelectItem *Select::FindSelection(SelectCtx &ctx, float slat, float slon,
                                   int fseltype) {
   float a, b, c, d;
   SelectItem *pFindSel;
 
   CalcSelectRadius(ctx);
+  CollectCandidates(slat, slon,
+                    fseltype == SELTYPE_ROUTESEGMENT ||
+                        fseltype == SELTYPE_TRACKSEGMENT);
 
-  //    Iterate on the list
-  for (SelectItem *si : *pSelectList) {
+  //    Iterate on spatially indexed candidates
+  for (SelectItem *si : m_candidates) {
     pFindSel = si;
     if (pFindSel->m_seltype == fseltype) {
       switch (fseltype) {
@@ -519,9 +635,12 @@ SelectableItemList Select::FindSelectionList(SelectCtx &ctx, float slat,
   SelectableItemList ret_list;
 
   CalcSelectRadius(ctx);
+  CollectCandidates(slat, slon,
+                    fseltype == SELTYPE_ROUTESEGMENT ||
+                        fseltype == SELTYPE_TRACKSEGMENT);
 
-  //    Iterate on the list
-  for (SelectItem *si : *pSelectList) {
+  //    Iterate on spatially indexed candidates
+  for (SelectItem *si : m_candidates) {
     pFindSel = si;
     if (pFindSel->m_seltype == fseltype) {
       switch (fseltype) {
