@@ -6,6 +6,7 @@ add_executable(opencpn_perf_bench
   ocpn_perf_bench.cpp
   ${CMAKE_SOURCE_DIR}/gui/src/viewport.cpp
   ${CMAKE_SOURCE_DIR}/gui/src/ocpn_region.cpp
+  ${CMAKE_SOURCE_DIR}/gui/src/shapefile_basemap.cpp
 )
 
 target_compile_definitions(opencpn_perf_bench PRIVATE
@@ -17,6 +18,7 @@ target_compile_definitions(opencpn_perf_bench PRIVATE
   __WXGTK3__
   __WXGTK__
   BENCH_CONFIG="${CMAKE_SOURCE_DIR}/test/testdata/opencpn.conf"
+  CMAKE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
 target_include_directories(opencpn_perf_bench BEFORE PRIVATE
@@ -40,6 +42,8 @@ target_include_directories(opencpn_perf_bench BEFORE PRIVATE
 target_link_libraries(opencpn_perf_bench PRIVATE
   ocpn::model-src
   ocpn::gl-headers
+  ocpn::shapefile_cpp
+  GLU_static
   ${wxWidgets_LIBRARIES}
 )
 

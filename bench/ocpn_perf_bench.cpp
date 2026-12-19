@@ -47,18 +47,29 @@
 
 #include "ocpn_region.h"
 #include "viewport.h"
+#include "poly_math.h"
+#include "ocpndc.h"
+#include "ShapefileReader.hpp"
+#define private public
+#include "shapefile_basemap.h"
+#undef private
 
 // Globals normally supplied by the GUI/application.
 void* g_pi_manager = nullptr;
 wxLog* g_logger = nullptr;
 ColorScheme global_color_scheme = GLOBAL_COLOR_SCHEME_DAY;
 wxFileConfig* GetOCPNConfigObject() { return nullptr; }
+void* g_Platform = nullptr;
 struct sigaction sa_all_old;
 sigjmp_buf env;
 void catch_signals(int) {}
 
 #include "gl_chart_canvas.h"
 bool glChartCanvas::CanClipViewport(const ViewPort&) { return false; }
+bool glChartCanvas::HasNormalizedViewPort(const ViewPort&) { return false; }
+GLShaderProgram* pcolor_tri_shader_program[2] = {nullptr, nullptr};
+void ocpnDC::SetBrush(const wxBrush&) {}
+void ocpnDC::DrawPolygonTessellated(int, wxPoint*, wxCoord, wxCoord) {}
 
 // The benchmark deliberately accesses AIS CPA internals.
 #include <map>
@@ -333,6 +344,33 @@ double BenchMathAutovec(int n, int reps) {
   return Seconds(t0, t1);
 }
 
+double BenchShapeTess(int n_features, int reps) {
+  std::string path = std::string(CMAKE_SOURCE_DIR) +
+                     "/data/basemap_shp/basemap_crude_10x10.shp";
+  ShapeBaseChart chart(path, 0);
+  chart._loading = true;
+  if (!chart.LoadSHP()) return -1.0;
+  int count = chart._reader ? chart._reader->getCount() : 0;
+  int nf = std::min(n_features, count);
+  ViewPort vp;
+  vp.clat = 20;
+  vp.clon = 0;
+  vp.pix_width = 1920;
+  vp.pix_height = 1080;
+  vp.view_scale_ppm = 0.02;
+  vp.SetBoxes();
+  // warm-up (also populates the shapefile reader caches)
+  for (int i = 0; i < nf; i++) chart.GetTessellatedFeature(i, vp);
+  auto t0 = Clock::now();
+  size_t sink = 0;
+  for (int r = 0; r < reps; r++)
+    for (int i = 0; i < nf; i++)
+      sink += chart.GetTessellatedFeature(i, vp).size();
+  auto t1 = Clock::now();
+  (void)sink;
+  return Seconds(t0, t1);
+}
+
 void Print(const char* name, double value, const char* unit) {
   std::printf("%-20s %.6f %s\n", name, value, unit);
 }
@@ -354,6 +392,7 @@ int main(int argc, char** argv) {
   Print("track_append_8k", BenchTrackAppend(8000), "s");
   Print("sqlite_live_2k", BenchSqliteLive(2000), "s");
   Print("navmsg_1m", BenchNavMsgBus(1000000), "s");
+  Print("shape_tess", BenchShapeTess(60, 6), "s");
   Print("math_autovec", BenchMathAutovec(16384, 4000), "s");
   std::printf("rss_kb %ld kb\n", [] {
     long rss = 0;

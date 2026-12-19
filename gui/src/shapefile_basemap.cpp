@@ -384,6 +384,44 @@ void ShapeBaseChart::AddPointToTessList(shp::Point &point, ViewPort &vp,
 
 #endif
 
+const std::vector<float_2Dpt>& ShapeBaseChart::GetTessellatedFeature(
+    int fid, ViewPort& vp) {
+#ifdef ocpnUSE_GL
+  static std::vector<float_2Dpt> result;
+  result.clear();
+  g_pvshp.clear();
+  bool idl =
+      vp.GetBBox().GetMinLon() <= -180 || vp.GetBBox().GetMaxLon() >= 180;
+  auto feature = _reader->getFeature(fid);
+  auto polygon = static_cast<shp::Polygon*>(feature.getGeometry());
+  for (auto& ring : polygon->getRings()) {
+    GLUtesselator* tobj = gluNewTess();
+    gluTessCallback(tobj, GLU_TESS_VERTEX, (_GLUfuncptr)&shpsvertexCallback);
+    gluTessCallback(tobj, GLU_TESS_BEGIN, (_GLUfuncptr)&shpsbeginCallback);
+    gluTessCallback(tobj, GLU_TESS_END, (_GLUfuncptr)&shpsendCallback);
+    gluTessCallback(tobj, GLU_TESS_COMBINE, (_GLUfuncptr)&shpscombineCallback);
+    gluTessCallback(tobj, GLU_TESS_ERROR, (_GLUfuncptr)&shpserrorCallback);
+    gluTessNormal(tobj, 0, 0, 1);
+    gluTessProperty(tobj, GLU_TESS_WINDING_RULE, GLU_TESS_WINDING_NONZERO);
+    gluTessBeginPolygon(tobj, NULL);
+    gluTessBeginContour(tobj);
+    for (auto& point : ring.getPoints())
+      AddPointToTessList(point, vp, tobj, idl);
+    gluTessEndContour(tobj);
+    gluTessEndPolygon(tobj);
+    gluDeleteTess(tobj);
+    for (auto ver : g_vertexesshp) delete ver;
+    g_vertexesshp.clear();
+  }
+  result.assign(g_pvshp.begin(), g_pvshp.end());
+  g_pvshp.clear();
+  return result;
+#else
+  static std::vector<float_2Dpt> empty;
+  return empty;
+#endif
+}
+
 void ShapeBaseChart::DoDrawPolygonFilledGL(ocpnDC &pnt, ViewPort &vp,
                                            const shp::Feature &feature) {
 #ifdef ocpnUSE_GL

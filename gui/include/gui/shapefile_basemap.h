@@ -215,6 +215,13 @@ public:
   /** Cancel the chart loading operation. */
   void CancelLoading();
 
+  /**
+   * Return tessellated triangle vertices (lat/lon pairs) for a feature.
+   * The returned buffer is owned by the chart and valid until the next call
+   * or chart destruction.
+   */
+  const std::vector<float_2Dpt>& GetTessellatedFeature(int fid, ViewPort& vp);
+
 private:
   std::future<bool> _loaded;
   bool _loading;
