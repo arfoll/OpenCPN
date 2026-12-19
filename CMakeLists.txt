@@ -500,6 +500,24 @@ endif ()   # Assuming at least RPi 3
 
 
 message(STATUS "Final compiler options:")
+option(OCPN_ENABLE_LTO "Enable link-time optimization for Release builds" ON)
+if (OCPN_ENABLE_LTO
+    AND (CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
+    AND NOT QT_ANDROID)
+  include(CheckIPOSupported)
+  check_ipo_supported(
+    RESULT OCPN_IPO_SUPPORTED
+    OUTPUT OCPN_IPO_ERROR
+    LANGUAGES C CXX
+  )
+  if (OCPN_IPO_SUPPORTED)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+    message(STATUS "Enabling link-time optimization (LTO)")
+  else ()
+    message(STATUS "LTO not supported: ${OCPN_IPO_ERROR}")
+  endif ()
+endif ()
+
 message(STATUS "CMAKE_CXX_FLAGS: ${CMAKE_CXX_FLAGS}")
 message(STATUS "CMAKE_CXX_FLAGS_DEBUG: ${CMAKE_CXX_FLAGS_DEBUG}")
 message(STATUS "CMAKE_CXX_FLAGS_MINSIZEREL: ${CMAKE_CXX_FLAGS_MINSIZEREL}")
