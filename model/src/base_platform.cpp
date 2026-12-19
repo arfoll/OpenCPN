@@ -22,7 +22,9 @@
  */
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -999,7 +1001,42 @@ int BasePlatform::GetSvgStdIconSize(const wxWindow* w, bool touch) {
   return std::round(size);
 }
 
+static bool GetMemoryStatusUncached(int* mem_total, int* mem_used);
+
 bool platform::GetMemoryStatus(int* mem_total, int* mem_used) {
+  // Reading /proc and querying the OS can take ~1 ms on constrained systems.
+  // Poll at most once every two seconds; callers only use this as an
+  // eviction hint where stale-by-seconds data is perfectly adequate.
+  static std::mutex mutex;
+  static std::chrono::steady_clock::time_point last_update{};
+  static int cached_total = 0;
+  static int cached_used = 0;
+  const auto now = std::chrono::steady_clock::now();
+
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (last_update != std::chrono::steady_clock::time_point{} &&
+        now - last_update < std::chrono::seconds(2)) {
+      if (mem_total) *mem_total = cached_total;
+      if (mem_used) *mem_used = cached_used;
+      return true;
+    }
+  }
+
+  int total = 0, used = 0;
+  bool rv = GetMemoryStatusUncached(&total, &used);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    cached_total = total;
+    cached_used = used;
+    last_update = now;
+  }
+  if (mem_total) *mem_total = total;
+  if (mem_used) *mem_used = used;
+  return rv;
+}
+
+static bool GetMemoryStatusUncached(int* mem_total, int* mem_used) {
 #ifdef __ANDROID__
   return androidGetMemoryStatus(mem_total, mem_used);
 #endif

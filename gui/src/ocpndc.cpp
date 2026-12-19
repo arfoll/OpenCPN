@@ -74,6 +74,27 @@ extern GLint texture_2D_shader_program;
 //----------------------------------------------------------------------------
 static wxArrayPtrVoid gTesselatorVertices;
 
+#ifdef ocpnUSE_GL
+// Querying these ranges per primitive is a synchronous driver round-trip.
+static GLint s_max_smooth_line_width = -1;
+static GLint s_max_aliased_line_width = -1;
+
+static GLint GetMaxLineWidth(bool smooth) {
+  GLint& cached = smooth ? s_max_smooth_line_width : s_max_aliased_line_width;
+  if (cached < 0) {
+    GLint parms[2] = {1, 1};
+    if (smooth) {
+      glGetIntegerv(GL_SMOOTH_LINE_WIDTH_RANGE, &parms[0]);
+      if (glGetError()) glGetIntegerv(GL_ALIASED_LINE_WIDTH_RANGE, &parms[0]);
+    } else {
+      glGetIntegerv(GL_ALIASED_LINE_WIDTH_RANGE, &parms[0]);
+    }
+    cached = parms[1];
+  }
+  return cached;
+}
+#endif
+
 ocpnDC::ocpnDC(glChartCanvas &canvas)
     : m_glchartCanvas(&canvas),
       m_glcanvas(NULL),
@@ -489,10 +510,7 @@ void ocpnDC::DrawLine(wxCoord x1, wxCoord y1, wxCoord x2, wxCoord y2,
 #endif
 
       if (pen_width > 1.0) {
-        GLint parms[2];
-        glGetIntegerv(GL_SMOOTH_LINE_WIDTH_RANGE, &parms[0]);
-        if (glGetError()) glGetIntegerv(GL_ALIASED_LINE_WIDTH_RANGE, &parms[0]);
-        if (pen_width > parms[1])
+        if (pen_width > GetMaxLineWidth(true))
           b_draw_thick = true;
         else
           glLineWidth(pen_width);
@@ -500,9 +518,7 @@ void ocpnDC::DrawLine(wxCoord x1, wxCoord y1, wxCoord x2, wxCoord y2,
         glLineWidth(pen_width);
     } else {
       if (pen_width > 1) {
-        GLint parms[2];
-        glGetIntegerv(GL_ALIASED_LINE_WIDTH_RANGE, &parms[0]);
-        if (pen_width > parms[1])
+        if (pen_width > GetMaxLineWidth(false))
           b_draw_thick = true;
         else
           glLineWidth(pen_width);
@@ -727,11 +743,7 @@ void ocpnDC::DrawLines(int n, wxPoint points[], wxCoord xoffset,
     if (b_hiqual) {
       glEnable(GL_BLEND);
       if (m_pen.GetWidth() > 1) {
-        GLint parms[2];
-        glGetIntegerv(GL_SMOOTH_LINE_WIDTH_RANGE, &parms[0]);
-        if (glGetError()) glGetIntegerv(GL_ALIASED_LINE_WIDTH_RANGE, &parms[0]);
-
-        if (m_pen.GetWidth() > parms[1])
+        if (m_pen.GetWidth() > GetMaxLineWidth(true))
           b_draw_thick = true;
         else
           glLineWidth(wxMax(g_GLMinSymbolLineWidth, m_pen.GetWidth()));
@@ -739,9 +751,7 @@ void ocpnDC::DrawLines(int n, wxPoint points[], wxCoord xoffset,
         glLineWidth(wxMax(g_GLMinSymbolLineWidth, 1));
     } else {
       if (m_pen.GetWidth() > 1) {
-        GLint parms[2];
-        glGetIntegerv(GL_ALIASED_LINE_WIDTH_RANGE, &parms[0]);
-        if (m_pen.GetWidth() > parms[1])
+        if (m_pen.GetWidth() > GetMaxLineWidth(false))
           b_draw_thick = true;
         else
           glLineWidth(wxMax(g_GLMinSymbolLineWidth, m_pen.GetWidth()));

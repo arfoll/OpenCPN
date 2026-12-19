@@ -34,27 +34,6 @@
 #include <math.h>
 #include <stdlib.h>
 
-#ifdef __OCPN__ANDROID__
-// Handle occasional SIG on Android
-#include <signal.h>
-#include <setjmp.h>
-
-thread_local struct sigaction sa_all_plib;
-thread_local struct sigaction sa_all_plib_previous;
-
-thread_local sigjmp_buf env_plib;  // the context saved by sigsetjmp();
-
-void catch_signals_plib(int signo) {
-  switch (signo) {
-    case SIGSEGV:
-      siglongjmp(env_plib, 1);  // jump back to the setjmp() point
-      break;
-
-    default:
-      break;
-  }
-}
-#endif
 
 #ifndef PI
 #define PI 3.1415926535897931160E0 /* pi */
@@ -7808,33 +7787,6 @@ int s52plib::RenderObjectToGLText(const wxGLContext &glcc,
 int s52plib::DoRenderObject(wxDC *pdcin, ObjRazRules *rzRules) {
   if (!ObjectRenderCheckRules(rzRules, true)) return 0;
 
-#ifdef __OCPN__ANDROID__
-  // Catch a difficult to trap SIGSEGV, avoiding app crash
-  auto rzRules_current = rzRules;    // Save current rules pointer
-  sigaction(SIGSEGV, NULL,
-            &sa_all_plib_previous);  // save existing action for this signal
-
-  struct sigaction temp;
-  sigaction(SIGSEGV, NULL,
-            &temp);  // inspect existing action for this signal
-
-  temp.sa_handler = catch_signals_plib;  // point to my handler
-  sigemptyset(&temp.sa_mask);            // make the blocking set
-                                         // empty, so that all
-                                         // other signals will be
-                                         // unblocked during my handler
-  temp.sa_flags = 0;
-  sigaction(SIGSEGV, &temp, NULL);
-
-  if (sigsetjmp(env_plib, 1))  //  Something in the
-                               //  code block below this on caused SIGSEGV...
-  {
-    // reset signal handler
-    sigaction(SIGSEGV, &sa_all_plib_previous, NULL);
-    rzRules_current->obj->bOK_to_Render = false;  //Mark object unrenderable
-    return 0;
-  } else
-#endif
   {
 
     m_pdc = pdcin;  // use this DC
@@ -7924,10 +7876,6 @@ int s52plib::DoRenderObject(wxDC *pdcin, ObjRazRules *rzRules) {
       rules = rules->next;
     }
   }
-#ifdef __OCPN__ANDROID__
-  // reset signal handler
-  sigaction(SIGSEGV, &sa_all_plib_previous, NULL);
-#endif
   return 1;
 }
 
@@ -9401,8 +9349,6 @@ int s52plib::RenderToGLAC_GLSL(ObjRazRules *rzRules, Rules *rules) {
 
   n_areaObjs++;
 
-  GLenum reset_err = glGetError();
-
   S52color *c;
   char *str = (char *)rules->INSTstr;
 
@@ -9490,8 +9436,6 @@ int s52plib::RenderToGLAC_GLSL(ObjRazRules *rzRules, Rules *rules) {
     if (b_useVBO) {
       //  Has a VBO been built for this object?
       if (1) {
-        glGetError();  // clear it
-
         if (rzRules->obj->auxParm0 <= 0) {
 #ifdef xUSE_ANDROID_GLES2
           if (ppg_vbo->data_type != DATA_TYPE_SHORT) {
@@ -9576,34 +9520,12 @@ int s52plib::RenderToGLAC_GLSL(ObjRazRules *rzRules, Rules *rules) {
 
           // bind VBO in order to use
           glBindBuffer(GL_ARRAY_BUFFER, vboId);
-          GLenum err = glGetError();
-          if (err) {
-            wxString msg;
-            msg.Printf(_T("VBO Error A: %d"), err);
-            wxLogMessage(msg);
-            return 0;
-          }
 
           // upload data to VBO
           glBufferData(GL_ARRAY_BUFFER, ppg_vbo->single_buffer_size,
                        ppg_vbo->single_buffer, GL_STATIC_DRAW);
-          err = glGetError();
-          if (err) {
-            wxString msg;
-            msg.Printf(_T("VBO Error B: %d"), err);
-            wxLogMessage(msg);
-            return 0;
-          }
-
         } else {
           glBindBuffer(GL_ARRAY_BUFFER, rzRules->obj->auxParm0);
-          GLenum err = glGetError();
-          if (err) {
-            wxString msg;
-            msg.Printf(_T("VBO Error C: %d"), err);
-            wxLogMessage(msg);
-            return 0;
-          }
         }
       }
     }
@@ -10097,33 +10019,6 @@ int s52plib::RenderToGLAP_GLSL(ObjRazRules *rzRules, Rules *rules) {
 int s52plib::RenderAreaToGL(const wxGLContext &glcc, ObjRazRules *rzRules) {
  if (!ObjectRenderCheckRules(rzRules, true)) return 0;
 
-#ifdef __OCPN__ANDROID__
-  // Catch a difficult to trap SIGSEGV, avoiding app crash
-  auto rzRules_current = rzRules;    // Save current rules pointer
-  sigaction(SIGSEGV, NULL,
-            &sa_all_plib_previous);  // save existing action for this signal
-
-  struct sigaction temp;
-  sigaction(SIGSEGV, NULL,
-            &temp);  // inspect existing action for this signal
-
-  temp.sa_handler = catch_signals_plib;  // point to my handler
-  sigemptyset(&temp.sa_mask);            // make the blocking set
-                                         // empty, so that all
-                                         // other signals will be
-                                         // unblocked during my handler
-  temp.sa_flags = 0;
-  sigaction(SIGSEGV, &temp, NULL);
-
-  if (sigsetjmp(env_plib, 1))  //  Something in the
-                               //  code block below this on caused SIGSEGV...
-  {
-    // reset signal handler
-    sigaction(SIGSEGV, &sa_all_plib_previous, NULL);
-    rzRules_current->obj->bOK_to_Render = false;  //Mark object unrenderable
-    return 0;
-  } else
-#endif
   {
     Rules *rules = rzRules->LUP->ruleList;
 
@@ -10176,10 +10071,6 @@ int s52plib::RenderAreaToGL(const wxGLContext &glcc, ObjRazRules *rzRules) {
       rules = rules->next;
     }
   }
-#ifdef __OCPN__ANDROID__
-  // reset signal handler
-  sigaction(SIGSEGV, &sa_all_plib_previous, NULL);
-#endif
 
   return 1;
 }
