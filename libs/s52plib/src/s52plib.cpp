@@ -32,6 +32,7 @@
 #endif  // precompiled headers
 
 #include <math.h>
+#include <ctime>
 #include <stdlib.h>
 
 
@@ -7823,8 +7824,7 @@ int s52plib::DoRenderObject(wxDC *pdcin, ObjRazRules *rzRules) {
           if (!rzRules->obj->bCS_Added) {
             rzRules->obj->CSrules = NULL;
             GetAndAddCSRules(rzRules, rules);
-            if (strncmp(rzRules->obj->FeatureName, "SOUNDG", 6))
-              rzRules->obj->bCS_Added = 1;  // mark the object
+            rzRules->obj->bCS_Added = 1;  // mark the object
           }
 
           Rules *rules_last = rules;
@@ -7903,8 +7903,7 @@ int s52plib::DoRenderObjectTextOnly(wxDC *pdcin, ObjRazRules *rzRules) {
         if (!rzRules->obj->bCS_Added) {
           rzRules->obj->CSrules = NULL;
           GetAndAddCSRules(rzRules, rules);
-          if (strncmp(rzRules->obj->FeatureName, "SOUNDG", 6))
-            rzRules->obj->bCS_Added = 1;  // mark the object
+          rzRules->obj->bCS_Added = 1;  // mark the object
         }
 
         Rules *rules_last = rules;
@@ -10842,73 +10841,49 @@ bool s52plib::ObjectRenderCheckCat(ObjRazRules *rzRules) {
   return b_visible;
 }
 
+static int ParseS57Ymd(const wxString& value) {
+  if (value.Len() != 8) return 0;
+  wxDateTime dt;
+  wxString::const_iterator end;
+  if (!dt.ParseFormat(value, "%Y%m%d", &end)) return 0;
+  if (end != value.end() || !dt.IsValid()) return 0;
+  return dt.GetYear() * 10000 + (dt.GetMonth() + 1) * 100 + dt.GetDay();
+}
+
+static int CurrentLocalYmd() {
+  static thread_local time_t last_second = 0;
+  static thread_local int cached_ymd = 0;
+  time_t now = time(nullptr);
+  if (now != last_second) {
+    last_second = now;
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    cached_ymd = (tmv.tm_year + 1900) * 10000 + (tmv.tm_mon + 1) * 100 +
+                 tmv.tm_mday;
+  }
+  return cached_ymd;
+}
+
 bool s52plib::ObjectRenderCheckDates(ObjRazRules *rzRules) {
-  // Check DATSTA/DATEND attributes, if present
-  // DATSTA
-  wxString datsta = rzRules->obj->GetAttrValueAsString("DATSTA");
-  if (datsta.Len() > 0) {
-    bool bDateValid = false;
-
-    // CCYYMMDD
-    wxDateTime objDate;
-    wxString::const_iterator end;
-    if (objDate.ParseFormat(datsta, "%Y%m%d", &end)) {
-      if (end == datsta.end()) {  // Require perfect parsing
-        if (objDate.IsValid()) bDateValid = true;
-      }
-    }
-    if (bDateValid) {
-      objDate.ResetTime();  // DATSTA specifications take effect at 00:01- on
-                            // the specified date
-      wxDateTime now = wxDateTime::Now();
-      if (now.IsEarlierThan(objDate)) return false;  // No Show
-    }
+  S57Obj* obj = rzRules->obj;
+  if (obj->m_date_cache_state == 0) return true;
+  if (obj->m_date_cache_state < 0) {
+    obj->m_datsta_ymd = ParseS57Ymd(obj->GetAttrValueAsString("DATSTA"));
+    obj->m_datend_ymd = ParseS57Ymd(obj->GetAttrValueAsString("DATEND"));
+    wxString perend = obj->GetAttrValueAsString("PEREND");
+    if (!perend.StartsWith(_T("--")))
+      obj->m_perend_ymd = ParseS57Ymd(perend);
+    else
+      obj->m_perend_ymd = 0;
+    obj->m_date_cache_state =
+        (obj->m_datsta_ymd || obj->m_datend_ymd || obj->m_perend_ymd) ? 1 : 0;
   }
+  if (obj->m_date_cache_state == 0) return true;
 
-  // DATEND
-  datsta = rzRules->obj->GetAttrValueAsString("DATEND");
-  if (datsta.Len() > 0) {
-    bool bDateValid = false;
-
-    // CCYYMMDD
-    wxDateTime objDate;
-    wxString::const_iterator end;
-    if (objDate.ParseFormat(datsta, "%Y%m%d", &end)) {
-      if (end == datsta.end()) {  // Require perfect parsing
-        if (objDate.IsValid()) bDateValid = true;
-      }
-    }
-    if (bDateValid) {
-      objDate.ResetTime();  // DATEND specifications take effect at 23:59+ on
-                            // the specified date.
-      objDate += wxTimeSpan(24);
-      wxDateTime now = wxDateTime::Now();
-      if (now.IsLaterThan(objDate)) return false;  // No Show
-    }
-  }
-
-  // PEREND
-  datsta = rzRules->obj->GetAttrValueAsString("PEREND");
-  if ((datsta.Len() > 0) && !datsta.StartsWith(_T("--"))) {
-    bool bDateValid = false;
-
-    // CCYYMMDD
-    wxDateTime objDate;
-    wxString::const_iterator end;
-    if (objDate.ParseFormat(datsta, "%Y%m%d", &end)) {
-      if (end == datsta.end()) {  // Require perfect parsing
-        if (objDate.IsValid()) bDateValid = true;
-      }
-    }
-    if (bDateValid) {
-      objDate.ResetTime();  // PEREND specifications take effect at 23:59+ on
-                            // the specified date.
-      objDate += wxTimeSpan(24);
-      wxDateTime now = wxDateTime::Now();
-      if (now.IsLaterThan(objDate)) return false;  // No Show
-    }
-  }
-
+  const int now_ymd = CurrentLocalYmd();
+  if (obj->m_datsta_ymd && now_ymd < obj->m_datsta_ymd) return false;
+  if (obj->m_datend_ymd && now_ymd > obj->m_datend_ymd) return false;
+  if (obj->m_perend_ymd && now_ymd > obj->m_perend_ymd) return false;
   return true;
 }
 

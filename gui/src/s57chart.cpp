@@ -4474,9 +4474,6 @@ void s57chart::ResetPointBBoxes(const ViewPort &vp_last,
             double lon2 = (lon - maxlon) * d;
 
             top->obj->BBObj.Set(lat - lat1, lon - lon1, lat - lat2, lon - lon2);
-
-            // this method is very close, but errors accumulate
-            top->obj->BBObj.Invalidate();
           }
         }
 

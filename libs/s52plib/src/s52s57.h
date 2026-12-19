@@ -472,6 +472,12 @@ public:
 
   bool bBBObj_valid;
   bool bOK_to_Render;
+
+  // Cached S57 date constraints: -1 unknown, 0 none valid, 1 cached ymd values.
+  int m_date_cache_state;
+  int m_datsta_ymd;
+  int m_datend_ymd;
+  int m_perend_ymd;
 };
 
 typedef std::vector<S57Obj *> S57ObjVector;
