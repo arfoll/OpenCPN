@@ -4799,32 +4799,10 @@ void MyFrame::OnInitTimer(wxTimerEvent &event) {
       }
       break;
     }
-    case 8: {
-      if (!g_kiosk_startup) {
-        AbstractPlatform::ShowBusySpinner();
-
-        int sx, sy;
-        pConfig->SetPath("/Settings");
-        pConfig->Read("OptionsSizeX", &sx, -1);
-        pConfig->Read("OptionsSizeY", &sy, -1);
-
-        wxWindow *optionsParent = this;
-#ifdef __WXOSX__
-        optionsParent = GetPrimaryCanvas();
-#endif
-        OptionsCallbacks callbacks;
-        callbacks.prepare_close = [&](options *me, int changes) {
-          PrepareOptionsClose(me, changes);
-        };
-        callbacks.process_dialog = [&](int changes, ArrayOfCDI *workdir_list) {
-          ProcessOptionsDialog(changes, workdir_list);
-        };
-        g_options = new options(optionsParent, callbacks, -1, _("Options"),
-                                wxPoint(-1, -1), wxSize(sx, sy));
-        AbstractPlatform::HideBusySpinner();
-      }
+    case 8:
+      // Options dialog is constructed lazily on first use (ShowOptions()) to
+      // avoid building all preference tabs during application startup.
       break;
-    }
 
     default: {
       // Last call....
@@ -4905,8 +4883,16 @@ void MyFrame::OnInitTimer(wxTimerEvent &event) {
 
   wxLog::FlushActive();
 
-  RefreshAllCanvas(true);
-  UsbWatchDaemon::GetInstance().Start();
+  // Refresh all canvases and start USB monitoring once at the end of the
+  // deferred-init chain rather than on every 10 ms init step.
+  if (g_bDeferredInitDone) {
+    RefreshAllCanvas(true);
+    static bool usb_watch_started = false;
+    if (!usb_watch_started) {
+      UsbWatchDaemon::GetInstance().Start();
+      usb_watch_started = true;
+    }
+  }
   EnableSettingsTool(g_bDeferredInitDone);
 }
 

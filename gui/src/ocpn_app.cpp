@@ -1291,8 +1291,6 @@ bool MyApp::OnInit() {
   wxLogMessage(
       wxString::Format(_("OpenCPN Initialized in %ld ms."), init_sw.Time()));
 
-  wxMilliSleep(100);
-
   if (!g_kiosk_startup) {
     if (!DoNavMessage(vs)) {
       Exit();

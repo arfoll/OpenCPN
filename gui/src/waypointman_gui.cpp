@@ -545,8 +545,7 @@ MarkIcon *WayPointmanGui::ProcessLegacyIcon(wxString fileName,
   wxBitmap bm = LoadSVG(fileName, (int)bm_size, (int)bm_size);
   if (!bm.IsOk()) return NULL;
 
-  wxImage image =
-      LoadSVG(fileName, (int)bm_size, (int)bm_size).ConvertToImage();
+  wxImage image = bm.ConvertToImage();
 
   wxRect rClip = CropImageOnAlpha(image);
   wxImage imageClip = image.GetSubImage(rClip);
