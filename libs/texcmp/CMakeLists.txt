@@ -5,7 +5,22 @@ if (TARGET ocpn::texcmp)
 endif ()
 
 option(USE_SYSTEM_LZ4 "Use system lz4 if available" ON)
-option(HAVE_MSSE2  "Use sse2 optimizations" OFF)
+
+include(CheckCSourceCompiles)
+check_c_source_compiles(
+  "#include <emmintrin.h>
+   int main(void) {
+       __m128i zero = _mm_setzero_si128();
+       (void)zero;
+       return 0;
+   }"
+  OCPN_HAVE_SSE2
+)
+if (OCPN_HAVE_SSE2)
+  set(HAVE_MSSE2 ON CACHE BOOL "Use sse2 optimizations" FORCE)
+else ()
+  set(HAVE_MSSE2 OFF CACHE BOOL "Use sse2 optimizations" FORCE)
+endif ()
 
 if (NOT DEFINED ARCH)
   set(ARCH ${CMAKE_HOST_SYSTEM_PROCESSOR})
