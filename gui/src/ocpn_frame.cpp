@@ -5186,6 +5186,16 @@ static double hdt_avg;
 }
 
 void MyFrame::UpdateStatusBar() {
+  // Throttle status-bar string formatting/repainting to 4 Hz.  BasicNavData
+  // events can arrive at 10 Hz+ per source, especially with N2K/SignalK.
+  static auto last_update = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (last_update != std::chrono::steady_clock::time_point{} &&
+      now - last_update < std::chrono::milliseconds(250)) {
+    return;
+  }
+  last_update = now;
+
   //      Show a little heartbeat tick in StatusWindow0 on NMEA events
   //      But no faster than 10 hz.
   unsigned long uiCurrentTickCount;
@@ -5392,6 +5402,8 @@ void MyFrame::OnFrameTenHzTimer(wxTimerEvent &event) {
 
   if (!b_rotate && !g_btenhertz) return;  // Nothing to do
 
+  const double prev_lat = gLat, prev_lon = gLon, prev_cog = gCog,
+               prev_hdt = gHdt;
   bool b_update = false;
   if (g_btenhertz) {
     if (!std::isnan(gCog) && !std::isnan(gSog)) {
@@ -5434,18 +5446,36 @@ void MyFrame::OnFrameTenHzTimer(wxTimerEvent &event) {
       }
     }
 
-    b_update = true;
   }
 
+  auto angle_diff = [](double a, double b) {
+    if (std::isnan(a) || std::isnan(b)) return 1000.0;
+    double d = fabs(a - b);
+    if (d > 180.0) d = 360.0 - d;
+    return d;
+  };
+  static auto last_update = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  const bool fallback_1hz =
+      last_update == std::chrono::steady_clock::time_point{} ||
+      now - last_update >= std::chrono::seconds(1);
+  const bool ownship_changed =
+      std::isnan(prev_lat) != std::isnan(gLat) ||
+      std::isnan(prev_lon) != std::isnan(gLon) ||
+      (!std::isnan(gLat) && (fabs(gLat - prev_lat) > 1e-7 ||
+                             fabs(gLon - prev_lon) > 1e-7)) ||
+      angle_diff(gCog, prev_cog) > 0.2 || angle_diff(gHdt, prev_hdt) > 0.2;
+  b_update = (g_btenhertz && ownship_changed) || fallback_1hz;
+
   // In a valid rotation mode ?
-  if (b_rotate) {
+  if (b_rotate && b_update) {
     for (ChartCanvas *cc : g_canvasArray) {
       if (cc) cc->DoCanvasCOGSet();
     }
-    b_update = true;
   }
 
   if (b_update) {
+    last_update = now;
     for (ChartCanvas *cc : g_canvasArray) {
       if (cc) {
         if (g_bopengl) {
@@ -5460,7 +5490,6 @@ void MyFrame::OnFrameTenHzTimer(wxTimerEvent &event) {
   }
 
   gCog_last = gCog;
-  FrameTenHzTimer.Start(100, wxTIMER_CONTINUOUS);
 }
 
 bool MyFrame::ProcessQuitFlag() {
@@ -5640,7 +5669,6 @@ void MyFrame::OnFrameTimer1(wxTimerEvent &event) {
   if (bDBUpdateInProgress) return;
 
   FrameTimer1.Stop();
-  FrameTenHzTimer.Stop();
 
   ProcessDeferredTrackOn();
   SendFixToPlugins();
@@ -5652,7 +5680,6 @@ void MyFrame::OnFrameTimer1(wxTimerEvent &event) {
   // If no alerts are on, then safe to resume sleeping
   if (g_bSleep && !AnchorAlertOn1 && !AnchorAlertOn2) {
     FrameTimer1.Start(TIMER_GFRAME_1, wxTIMER_CONTINUOUS);
-    FrameTenHzTimer.Start(100, wxTIMER_CONTINUOUS);
     return;
   }
 
