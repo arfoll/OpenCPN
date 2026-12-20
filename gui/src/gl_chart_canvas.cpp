@@ -32,6 +32,7 @@
 #include "dychart.h"
 
 #include <algorithm>
+#include <chrono>
 #include <stdint.h>
 #include <vector>
 
@@ -343,6 +344,14 @@ void glChartCanvas::Init() {
   m_cache_tex[0] = m_cache_tex[1] = 0;
   m_cache_page = 0;
 
+  m_scene_tex[0] = m_scene_tex[1] = 0;
+  m_scene_page = 0;
+  m_scene_valid = false;
+  m_scene_w = m_scene_h = 0;
+  m_scene_last_frame_ns = 0;
+  m_scene_smooth_until_ns = 0;
+  m_has_last_present_vp = false;
+
   m_b_BuiltFBO = false;
   m_b_DisableFBO = false;
 
@@ -595,9 +604,12 @@ bool glChartCanvas::buildFBOSize(int fboSize) {
 
   if (m_b_BuiltFBO) {
     glDeleteTextures(2, m_cache_tex);
+    glDeleteTextures(2, m_scene_tex);
+    m_scene_tex[0] = m_scene_tex[1] = 0;
     glDeleteFramebuffers(1, &m_fb0);
     glDeleteRenderbuffers(1, &m_renderbuffer);
     m_b_BuiltFBO = false;
+    m_scene_valid = false;
   }
 
   if (m_b_DisableFBO) return false;
@@ -681,6 +693,21 @@ bool glChartCanvas::buildFBOSize(int fboSize) {
                     GL_NEAREST);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MAG_FILTER,
                     GL_NEAREST);
+    glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, m_cache_tex_x,
+                 m_cache_tex_y, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  }
+
+  glGenTextures(2, m_scene_tex);
+  for (int i = 0; i < 2; i++) {
+    glBindTexture(g_texture_rectangle_format, m_scene_tex[i]);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_S,
+                    GL_CLAMP_TO_EDGE);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_T,
+                    GL_CLAMP_TO_EDGE);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MIN_FILTER,
+                    GL_LINEAR);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MAG_FILTER,
+                    GL_LINEAR);
     glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, m_cache_tex_x,
                  m_cache_tex_y, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   }
@@ -855,6 +882,18 @@ bool glChartCanvas::buildFBOSize(int fboSize) {
     glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, m_cache_tex_x,
                  m_cache_tex_y, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   }
+  glGenTextures(2, m_scene_tex);
+  for (int i = 0; i < 2; i++) {
+    glBindTexture(g_texture_rectangle_format, m_scene_tex[i]);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_S,
+                    GL_CLAMP_TO_EDGE);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_T,
+                    GL_CLAMP_TO_EDGE);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, m_cache_tex_x,
+                 m_cache_tex_y, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  }
 
   glBindRenderbuffer(GL_RENDERBUFFER, m_renderbuffer);
 
@@ -920,9 +959,12 @@ void glChartCanvas::BuildFBO() {
   if (m_b_BuiltFBO) {
     // return;
     glDeleteTextures(2, m_cache_tex);
+    glDeleteTextures(2, m_scene_tex);
+    m_scene_tex[0] = m_scene_tex[1] = 0;
     glDeleteFramebuffers(1, &m_fb0);
     glDeleteRenderbuffers(1, &m_renderbuffer);
     m_b_BuiltFBO = false;
+    m_scene_valid = false;
   }
 
   if (m_b_DisableFBO) return;
@@ -942,6 +984,8 @@ void glChartCanvas::BuildFBO() {
 
   if (!buildFBOSize(initialSize)) {
     glDeleteTextures(2, m_cache_tex);
+    glDeleteTextures(2, m_scene_tex);
+    m_scene_tex[0] = m_scene_tex[1] = 0;
     glDeleteFramebuffers(1, &m_fb0);
     glDeleteRenderbuffers(1, &m_renderbuffer);
 
@@ -951,6 +995,7 @@ void glChartCanvas::BuildFBO() {
       m_b_DisableFBO = true;
       wxLogMessage("OpenGL-> FBO Framebuffer unavailable");
       m_b_BuiltFBO = false;
+      m_scene_valid = false;
 
       return;
     }
@@ -3769,6 +3814,141 @@ unsigned long quiltHash;
 int refChartIndex;
 extern wxLongLong s_t0;
 
+static uint64_t SceneTransitionNowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void glChartCanvas::ComposeStaticSceneToHistory(ocpnDC &dc, const ViewPort &vp,
+                                                const float *map_coords,
+                                                const float *map_uv, int sx,
+                                                int sy) {
+  const uint64_t now = SceneTransitionNowNs();
+  ViewPort vp_local = vp;
+  const int old_page = m_scene_page;
+  const int new_page = !m_scene_page;
+  const bool have_old =
+      m_scene_valid && m_scene_tex[old_page] && m_scene_tex[new_page] &&
+      m_scene_w == sx && m_scene_h == sy &&
+      m_scene_vp.pix_width == vp.pix_width &&
+      m_scene_vp.pix_height == vp.pix_height;
+
+  bool blend_old = false;
+  float old_weight = 0.0f;
+  double old_ratio = 1.0;
+  wxPoint2DDouble old_center_in_new;
+  if (have_old && now < m_scene_smooth_until_ns) {
+    const bool compatible = m_scene_vp.m_projection_type == vp.m_projection_type &&
+                            fabs(m_scene_vp.rotation - vp.rotation) < 1e-9 &&
+                            vp.view_scale_ppm > 0 &&
+                            m_scene_vp.view_scale_ppm > 0;
+    if (compatible) {
+      old_ratio = vp.view_scale_ppm / m_scene_vp.view_scale_ppm;
+      if (old_ratio > 0.5 && old_ratio < 2.0) {
+        double dt = 0.016;
+        if (m_scene_last_frame_ns && now > m_scene_last_frame_ns)
+          dt = (now - m_scene_last_frame_ns) / 1e9;
+        if (dt > 0.12) dt = 0.12;
+        if (dt < 0.001) dt = 0.001;
+        const double tau = 0.028;
+        double alpha = 1.0 - std::exp(-dt / tau);
+        if (alpha < 0.05) alpha = 0.05;
+        if (alpha > 0.97) alpha = 0.97;
+        old_weight = static_cast<float>(1.0 - alpha);
+        old_center_in_new = vp_local.GetDoublePixFromLL(m_scene_vp.clat,
+                                                        m_scene_vp.clon);
+        blend_old = true;
+      }
+    }
+  }
+
+  // Build the new static scene (chart + labels/MBTiles) into the inactive
+  // history texture.
+  glBindFramebuffer(GL_FRAMEBUFFER, m_fb0);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                         g_texture_rectangle_format, m_scene_tex[new_page], 0);
+  glViewport(0, 0, sx, sy);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_STENCIL_TEST);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+
+  glBindTexture(g_texture_rectangle_format, m_cache_tex[m_cache_page]);
+  glEnable(g_texture_rectangle_format);
+  RenderTextures(dc, const_cast<float *>(map_coords),
+                 const_cast<float *>(map_uv), 4, &vp_local);
+  glDisable(g_texture_rectangle_format);
+
+  RenderS57TextOverlay(vp_local);
+  RenderMBTilesOverlay(vp_local);
+
+  if (blend_old) {
+    const float old_w = static_cast<float>(m_scene_w);
+    const float old_h = static_cast<float>(m_scene_h);
+    const double old_cx = m_scene_vp.pix_width * 0.5;
+    const double old_cy = m_scene_vp.pix_height * 0.5;
+    const double x0 = old_center_in_new.m_x - old_cx * old_ratio;
+    const double y0 = old_center_in_new.m_y - old_cy * old_ratio;
+    const double x1 = x0 + old_w * old_ratio;
+    const double y1 = y0 + old_h * old_ratio;
+    // Corner order expected by RenderTextures: TL, TR, BR, BL.
+    float coords[8] = {static_cast<float>(x0), static_cast<float>(y0),
+                       static_cast<float>(x1), static_cast<float>(y0),
+                       static_cast<float>(x1), static_cast<float>(y1),
+                       static_cast<float>(x0), static_cast<float>(y1)};
+    float u = old_w / static_cast<float>(m_cache_tex_x);
+    float v = old_h / static_cast<float>(m_cache_tex_y);
+    float uv[8] = {0.0f, v, u, v, u, 0.0f, 0.0f, 0.0f};
+
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+    glBlendColor(0.0f, 0.0f, 0.0f, static_cast<GLclampf>(old_weight));
+    glBindTexture(g_texture_rectangle_format, m_scene_tex[old_page]);
+    glEnable(g_texture_rectangle_format);
+    RenderTextures(dc, coords, uv, 4, &vp_local);
+    glDisable(g_texture_rectangle_format);
+    glDisable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  }
+
+  // Present the composed history texture to the back buffer.
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, sx, sy);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_STENCIL_TEST);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  float full_coords[8] = {0.0f, 0.0f, static_cast<float>(sx), 0.0f,
+                          static_cast<float>(sx), static_cast<float>(sy),
+                          0.0f, static_cast<float>(sy)};
+  float scene_uv[8] = {
+      0.0f,
+      sy / static_cast<float>(m_cache_tex_y),
+      sx / static_cast<float>(m_cache_tex_x),
+      sy / static_cast<float>(m_cache_tex_y),
+      sx / static_cast<float>(m_cache_tex_x),
+      0.0f,
+      0.0f,
+      0.0f};
+  glBindTexture(g_texture_rectangle_format, m_scene_tex[new_page]);
+  glEnable(g_texture_rectangle_format);
+  RenderTextures(dc, full_coords, scene_uv, 4, &vp_local);
+  glDisable(g_texture_rectangle_format);
+
+  m_scene_page = new_page;
+  m_scene_valid = true;
+  m_scene_vp = vp_local;
+  m_scene_w = sx;
+  m_scene_h = sy;
+  m_scene_last_frame_ns = now;
+}
+
 int n_render;
 void glChartCanvas::Render() {
   if (!m_bsetup || !m_pParentCanvas->m_pQuilt ||
@@ -4235,6 +4415,24 @@ void glChartCanvas::Render() {
   // if (g_in_inertia)
   // printf("---     R3 %g\n", (wxGetLocalTimeMillis() - s_t0).ToDouble());
 
+  bool use_scene_history = false;
+  bool static_scene_rendered = false;
+  const uint64_t scene_now = SceneTransitionNowNs();
+  if (useFBO && m_b_BuiltFBO && m_scene_tex[0] && m_scene_tex[1] &&
+      g_texture_rectangle_format == GL_TEXTURE_2D) {
+    if (m_has_last_present_vp && m_last_present_vp.view_scale_ppm > 0 &&
+        VPoint.view_scale_ppm > 0) {
+      const double rel =
+          fabs(VPoint.view_scale_ppm / m_last_present_vp.view_scale_ppm - 1.0);
+      if (rel > 1e-7) {
+        // Keep the transition running briefly after the last scale change so
+        // residual old-layer alpha decays smoothly instead of popping.
+        m_scene_smooth_until_ns = scene_now + 150000000ull;
+      }
+    }
+    if (scene_now < m_scene_smooth_until_ns) use_scene_history = true;
+  }
+
   if (useFBO) {
 #if 0  // #ifndef USE_ANDROID_GLES2
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fb0);
@@ -4244,10 +4442,6 @@ void glChartCanvas::Render() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 #else
-    // Render the cached texture as quad to screen
-    glBindTexture(g_texture_rectangle_format, m_cache_tex[m_cache_page]);
-    glEnable(g_texture_rectangle_format);
-
     float tx, ty, tx0, ty0, divx, divy;
 
     //  Normalize, or not?
@@ -4286,19 +4480,28 @@ void glChartCanvas::Render() {
     coords[6] = 0;
     coords[7] = sy;
 
-    // The FBO texture covers the full viewport opaquely; a preceding
-    // fullscreen glClear is pure fill-rate waste (especially tile-based GPUs).
-    RenderTextures(gldc, coords, uv, 4, m_pParentCanvas->GetpVP());
-#endif
-
-    glDisable(g_texture_rectangle_format);
-
     m_cache_vp = VPoint;
     m_cache_vp.Validate();
-
     m_cache_current_ch = m_pParentCanvas->m_singleChart;
-
     if (VPoint.b_quilt) m_pParentCanvas->m_pQuilt->SetRenderedVP(VPoint);
+
+    if (use_scene_history) {
+      // Compose map + labels + MBTiles into the scene-history FBO so zoom
+      // frames can cross-fade smoothly.
+      ComposeStaticSceneToHistory(gldc, VPoint, coords, uv, sx, sy);
+      static_scene_rendered = true;
+    } else {
+      // Render the cached texture as quad to screen
+      glBindTexture(g_texture_rectangle_format, m_cache_tex[m_cache_page]);
+      glEnable(g_texture_rectangle_format);
+
+      // The FBO texture covers the full viewport opaquely; a preceding
+      // fullscreen glClear is pure fill-rate waste (especially tile-based
+      // GPUs).
+      RenderTextures(gldc, coords, uv, 4, m_pParentCanvas->GetpVP());
+      glDisable(g_texture_rectangle_format);
+    }
+#endif
 
   } else  // useFBO
   {
@@ -4311,8 +4514,12 @@ void glChartCanvas::Render() {
 
   // Done with base charts.
   // Now the overlays
-  RenderS57TextOverlay(VPoint);
-  RenderMBTilesOverlay(VPoint);
+  if (!static_scene_rendered) {
+    RenderS57TextOverlay(VPoint);
+    RenderMBTilesOverlay(VPoint);
+    m_scene_valid = false;
+    m_scene_smooth_until_ns = 0;
+  }
 
   g_overlayCanvas = m_pParentCanvas;
   if (g_pi_manager) {
@@ -4512,6 +4719,8 @@ void glChartCanvas::Render() {
   //   printf("    Render Finished:  %ld\n",
   //          m_glstopwatch.Time() - render_start_time);
 
+  m_last_present_vp = VPoint;
+  m_has_last_present_vp = true;
   n_render++;
 }
 

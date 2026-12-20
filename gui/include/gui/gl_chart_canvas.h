@@ -25,6 +25,7 @@
 #define __GLCHARTCANVAS_H__
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 
@@ -228,6 +229,14 @@ protected:
   void BuildFBO();
   bool buildFBOSize(int fboSize);
 
+  // Compose the base chart plus static vector/MBTiles labels into a ping-pong
+  // scene texture.  During zoom gestures the previous scene is reprojected to
+  // the new viewport and cross-faded into the new scene so chart layers and
+  // labels transition smoothly instead of popping or flashing.
+  void ComposeStaticSceneToHistory(ocpnDC &dc, const ViewPort &vp,
+                                   const float *map_coords, const float *map_uv,
+                                   int sx, int sy);
+
   void configureShaders(ViewPort &vp);
 
   //    void ComputeRenderQuiltViewGLRegion( ViewPort &vp, OCPNRegion &Region );
@@ -283,6 +292,18 @@ protected:
   GLuint m_cache_page;
   int m_cache_tex_x;
   int m_cache_tex_y;
+
+  // Scene-history ping-pong textures for flicker-free zoom transitions.
+  GLuint m_scene_tex[2];
+  int m_scene_page;
+  bool m_scene_valid;
+  ViewPort m_scene_vp;
+  int m_scene_w;
+  int m_scene_h;
+  uint64_t m_scene_last_frame_ns;
+  uint64_t m_scene_smooth_until_ns;
+  ViewPort m_last_present_vp;
+  bool m_has_last_present_vp;
 
   GLuint ownship_tex;
   int ownship_color;
