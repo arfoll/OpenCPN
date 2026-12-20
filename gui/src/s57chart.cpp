@@ -1760,6 +1760,8 @@ bool s57chart::DoRenderOnGL(const wxGLContext &glc, const ViewPort &VPoint) {
       crnt->sm_transform_parms = &vp_transform;
       ps52plib->RenderObjectToGL(glc, crnt);
     }
+    ps52plib->FlushRasterSymbolBatch();
+    ps52plib->BeginRasterSymbolBatch();
   }
   // qDebug() << "Done Boundaries" << sw.GetTime();
 
@@ -1771,6 +1773,8 @@ bool s57chart::DoRenderOnGL(const wxGLContext &glc, const ViewPort &VPoint) {
       crnt->sm_transform_parms = &vp_transform;
       ps52plib->RenderObjectToGL(glc, crnt);
     }
+    ps52plib->FlushRasterSymbolBatch();
+    ps52plib->BeginRasterSymbolBatch();
   }
 
   // qDebug() << "Done Lines" << sw.GetTime();
@@ -1787,8 +1791,9 @@ bool s57chart::DoRenderOnGL(const wxGLContext &glc, const ViewPort &VPoint) {
       crnt->sm_transform_parms = &vp_transform;
       ps52plib->RenderObjectToGL(glc, crnt);
     }
+    ps52plib->FlushRasterSymbolBatch();
+    if (i + 1 < PRIO_NUM) ps52plib->BeginRasterSymbolBatch();
   }
-  ps52plib->FlushRasterSymbolBatch();
   // qDebug() << "Done Points" << sw.GetTime();
 
 #endif  // #ifdef ocpnUSE_GL

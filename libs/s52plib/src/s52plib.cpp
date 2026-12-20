@@ -2344,18 +2344,37 @@ bool s52plib::RenderText(wxDC *pdc, S52_TextC *ptext, double x, double y,
 #endif
 }
 
+namespace {
+constexpr int kTextGridShift = 6;  // 64x64 px buckets
+
+inline int64_t TextGridKey(int cx, int cy) {
+  return (static_cast<int64_t>(static_cast<uint32_t>(cx)) << 32) |
+         static_cast<uint32_t>(cy);
+}
+
+inline void TextGridBounds(const wxRect2D &r, int &minx, int &maxx, int &miny,
+                           int &maxy) {
+  minx = static_cast<int>(std::floor(r.x)) >> kTextGridShift;
+  maxx = static_cast<int>(std::floor(r.x + r.width)) >> kTextGridShift;
+  miny = static_cast<int>(std::floor(r.y)) >> kTextGridShift;
+  maxy = static_cast<int>(std::floor(r.y + r.height)) >> kTextGridShift;
+}
+}  // namespace
+
 //    Return true if test_rect overlaps any rect in the current text rectangle
 //    list, except itself
 bool s52plib::CheckTextRectList(const wxRect2D &test_rect, S52_TextC *ptext) {
-  //    Iterate over the current object list, looking at rText
-
-  for (TextObjList::compatibility_iterator node = m_textObjList.GetFirst(); node;
-       node = node->GetNext()) {
-    wxRect2D *pcurrent_rect = &(node->GetData()->rText);
-    if (node->GetData() == ptext) continue;
-
-    if (pcurrent_rect->Intersects(test_rect)) {
-        return true;
+  if (m_textRectGrid.empty()) return false;
+  int minx, maxx, miny, maxy;
+  TextGridBounds(test_rect, minx, maxx, miny, maxy);
+  for (int cy = miny; cy <= maxy; ++cy) {
+    for (int cx = minx; cx <= maxx; ++cx) {
+      auto it = m_textRectGrid.find(TextGridKey(cx, cy));
+      if (it == m_textRectGrid.end()) continue;
+      for (S52_TextC *cur : it->second) {
+        if (cur == ptext) continue;
+        if (cur->rText.Intersects(test_rect)) return true;
+      }
     }
   }
   return false;
@@ -2586,17 +2605,17 @@ int s52plib::RenderT_All(ObjRazRules *rzRules, Rules *rules, bool bTX) {
     //      de-clutter list if it doesn't already exist
     if (m_bDeClutterText) {
       if (bwas_drawn) {
-        bool b_found = false;
-        for (TextObjList::compatibility_iterator  node = m_textObjList.GetFirst(); node;
-             node = node->GetNext()) {
-          S52_TextC *oc = node->GetData();
-
-          if (oc == text) {
-            if (!b_dupok) b_found = true;
-            break;
+        bool b_add = b_dupok || m_textObjSet.insert(text).second;
+        if (b_add) {
+          m_textObjList.Append(text);
+          int minx, maxx, miny, maxy;
+          TextGridBounds(text->rText, minx, maxx, miny, maxy);
+          for (int cy = miny; cy <= maxy; ++cy) {
+            for (int cx = minx; cx <= maxx; ++cx) {
+              m_textRectGrid[TextGridKey(cx, cy)].push_back(text);
+            }
           }
         }
-        if (!b_found) m_textObjList.Append(text);
       }
     }
 
@@ -4925,9 +4944,9 @@ int s52plib::RenderLSLegacy(ObjRazRules *rzRules, Rules *rules) {
         pCcolor_tri_shader_program[0 /*GetCanvasIndex()*/];
     shader->Bind();
 
-    float fBuf[4];
+    static std::vector<float> lineBuf1;
+    lineBuf1.clear();
     pos = shader->getAttributeLocation("position");
-    glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), fBuf);
     glEnableVertexAttribArray(pos);
 
     float colorv[4];
@@ -5008,12 +5027,10 @@ int s52plib::RenderLSLegacy(ObjRazRules *rzRules, Rules *rules) {
                   m_pdc->DrawLine(x0, y0, x1, y1);
               } else {
 #ifdef ocpnUSE_GL
-                fBuf[0] = x0;
-                fBuf[1] = y0;
-                fBuf[2] = x1;
-                fBuf[3] = y1;
-
-                glDrawArrays(GL_LINES, 0, 2);
+                lineBuf1.push_back(static_cast<float>(x0));
+                lineBuf1.push_back(static_cast<float>(y0));
+                lineBuf1.push_back(static_cast<float>(x1));
+                lineBuf1.push_back(static_cast<float>(y1));
 #endif
               }
             }
@@ -5028,6 +5045,11 @@ int s52plib::RenderLSLegacy(ObjRazRules *rzRules, Rules *rules) {
     }  // for
 
 #ifdef ocpnUSE_GL
+    if (!m_pdc && !lineBuf1.empty()) {
+      glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
+                            lineBuf1.data());
+      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lineBuf1.size() / 2));
+    }
     glDisableVertexAttribArray(pos);
     shader->UnBind();
 #endif
@@ -5132,6 +5154,8 @@ int s52plib::RenderLSPlugIn(ObjRazRules *rzRules, Rules *rules) {
 
     GLint pos = shader->getAttributeLocation("position");
     glEnableVertexAttribArray(pos);
+    static std::vector<float> lineBuf2;
+    lineBuf2.clear();
 #endif
     float *ppt;
     VE_Element *pedge;
@@ -5177,16 +5201,10 @@ int s52plib::RenderLSPlugIn(ObjRazRules *rzRules, Rules *rules) {
               // simplified faster test, let opengl do the rest
               if ((x0 > xmin_ || x1 > xmin_) && (x0 < xmax_ || x1 < xmax_) &&
                   (y0 > ymin_ || y1 > ymin_) && (y0 < ymax_ || y1 < ymax_)) {
-                float pts[4];
-                pts[0] = x0;
-                pts[1] = y0;
-                pts[2] = x1;
-                pts[3] = y1;
-
-                glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE,
-                                      2 * sizeof(float), pts);
-
-                glDrawArrays(GL_LINES, 0, 2);
+                lineBuf2.push_back(static_cast<float>(x0));
+                lineBuf2.push_back(static_cast<float>(y0));
+                lineBuf2.push_back(static_cast<float>(x1));
+                lineBuf2.push_back(static_cast<float>(y1));
               }
 #endif
             }
@@ -5200,6 +5218,11 @@ int s52plib::RenderLSPlugIn(ObjRazRules *rzRules, Rules *rules) {
     }
 
 #ifdef ocpnUSE_GL
+    if (!m_pdc && !lineBuf2.empty()) {
+      glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
+                            lineBuf2.data());
+      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lineBuf2.size() / 2));
+    }
     shader->UnBind();
 #endif
   }
@@ -5292,13 +5315,28 @@ int s52plib::RenderLS_Dash_GLSL(ObjRazRules *rzRules, Rules *rules) {
 
   glUseProgram(S52Dash_shader_program);
 
+  static GLint s_dash_prog = 0;
+  static GLint s_dash_pos = -1, s_dash_start = -1, s_dash_width = -1,
+               s_dash_factor = -1, s_dash_color = -1, s_dash_tex = -1,
+               s_dash_mat = -1;
+  if (s_dash_prog != S52Dash_shader_program) {
+    s_dash_prog = S52Dash_shader_program;
+    s_dash_pos = glGetAttribLocation(s_dash_prog, "position");
+    s_dash_start = glGetUniformLocation(s_dash_prog, "startPos");
+    s_dash_width = glGetUniformLocation(s_dash_prog, "texWidth");
+    s_dash_factor = glGetUniformLocation(s_dash_prog, "dashFactor");
+    s_dash_color = glGetUniformLocation(s_dash_prog, "color");
+    s_dash_tex = glGetUniformLocation(s_dash_prog, "uTex");
+    s_dash_mat = glGetUniformLocation(s_dash_prog, "TransformMatrix");
+  }
+
   // Get pointers to the attributes in the program.
-  GLint mPosAttrib = glGetAttribLocation(S52Dash_shader_program, "position");
+  GLint mPosAttrib = s_dash_pos;
   glEnableVertexAttribArray(mPosAttrib);
 
-  GLint startPos = glGetUniformLocation(S52Dash_shader_program, "startPos");
-  GLint texWidth = glGetUniformLocation(S52Dash_shader_program, "texWidth");
-  GLint dashFactor = glGetUniformLocation(S52Dash_shader_program, "dashFactor");
+  GLint startPos = s_dash_start;
+  GLint texWidth = s_dash_width;
+  GLint dashFactor = s_dash_factor;
 
   float colorv[4];
   colorv[0] = color.Red() / float(256);
@@ -5306,15 +5344,13 @@ int s52plib::RenderLS_Dash_GLSL(ObjRazRules *rzRules, Rules *rules) {
   colorv[2] = color.Blue() / float(256);
   colorv[3] = 1.0;  // transparency;
 
-  GLint colloc = glGetUniformLocation(S52Dash_shader_program, "color");
-  glUniform4fv(colloc, 1, colorv);
+  glUniform4fv(s_dash_color, 1, colorv);
 
   // Select the active texture unit.
   glActiveTexture(GL_TEXTURE0);
 
   // Set up the texture sampler to texture unit 0
-  GLint texUni = glGetUniformLocation(S52Dash_shader_program, "uTex");
-  glUniform1i(texUni, 0);
+  glUniform1i(s_dash_tex, 0);
 
   if (!strncmp(instr_str, "DASH", 4)) {
     // reduced from s52 specs (5.4), 3.6mm dash, 1.8mm space
@@ -5335,9 +5371,7 @@ int s52plib::RenderLS_Dash_GLSL(ObjRazRules *rzRules, Rules *rules) {
   mat4x4 I;
   mat4x4_identity(I);
 
-  GLint matloc =
-      glGetUniformLocation(S52Dash_shader_program, "TransformMatrix");
-  glUniformMatrix4fv(matloc, 1, GL_FALSE, (const GLfloat *)I);
+  glUniformMatrix4fv(s_dash_mat, 1, GL_FALSE, (const GLfloat *)I);
 
   if (rzRules->obj->m_ls_list) {
     float *ppt;
@@ -5408,7 +5442,6 @@ int s52plib::RenderLS_Dash_GLSL(ObjRazRules *rzRules, Rules *rules) {
                 // coordinates...
                 glVertexAttribPointer(mPosAttrib, 2, GL_FLOAT, GL_FALSE, 0,
                                       coords);
-                glEnableVertexAttribArray(mPosAttrib);
 
                 // Perform the actual drawing.
                 glDrawArrays(GL_LINES, 0, 2);
@@ -7352,8 +7385,24 @@ int s52plib::RenderCARC_GLSL(ObjRazRules *rzRules, Rules *rules) {
 
   glUseProgram(S52ring_shader_program);
 
+  static GLint s_ring_prog = 0;
+  static GLint s_ring_pos = -1, s_ring_radius = -1, s_ring_center = -1,
+               s_ring_color = -1, s_ring_width = -1, s_ring_s1 = -1,
+               s_ring_s2 = -1, s_ring_mat = -1;
+  if (s_ring_prog != S52ring_shader_program) {
+    s_ring_prog = S52ring_shader_program;
+    s_ring_pos = glGetAttribLocation(s_ring_prog, "aPos");
+    s_ring_radius = glGetUniformLocation(s_ring_prog, "circle_radius");
+    s_ring_center = glGetUniformLocation(s_ring_prog, "circle_center");
+    s_ring_color = glGetUniformLocation(s_ring_prog, "ring_color");
+    s_ring_width = glGetUniformLocation(s_ring_prog, "ring_width");
+    s_ring_s1 = glGetUniformLocation(s_ring_prog, "sector_1");
+    s_ring_s2 = glGetUniformLocation(s_ring_prog, "sector_2");
+    s_ring_mat = glGetUniformLocation(s_ring_prog, "TransformMatrix");
+  }
+
   // Get pointers to the attributes in the program.
-  GLint mPosAttrib = glGetAttribLocation(S52ring_shader_program, "aPos");
+  GLint mPosAttrib = s_ring_pos;
 
   // Disable VBO's (vertex buffer objects) for attributes.
   glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -7363,17 +7412,13 @@ int s52plib::RenderCARC_GLSL(ObjRazRules *rzRules, Rules *rules) {
   glEnableVertexAttribArray(mPosAttrib);
 
   //  Circle radius
-  GLint radiusloc =
-      glGetUniformLocation(S52ring_shader_program, "circle_radius");
-  glUniform1f(radiusloc, rad);
+  glUniform1f(s_ring_radius, rad);
 
   //  Circle center point, physical
-  GLint centerloc =
-      glGetUniformLocation(S52ring_shader_program, "circle_center");
   float ctrv[2];
   ctrv[0] = point.m_x;
   ctrv[1] = vp_plib.pix_height - point.m_y;
-  glUniform2fv(centerloc, 1, ctrv);
+  glUniform2fv(s_ring_center, 1, ctrv);
 
   //  Border color
   float bcolorv[4];
@@ -7382,13 +7427,11 @@ int s52plib::RenderCARC_GLSL(ObjRazRules *rzRules, Rules *rules) {
   bcolorv[2] = 0;
   bcolorv[3] = 1.0;
 
-  GLint ring_colloc =
-      glGetUniformLocation(S52ring_shader_program, "ring_color");
+  GLint ring_colloc = s_ring_color;
   glUniform4fv(ring_colloc, 1, bcolorv);
 
   //  Border Width
-  GLint ringWidthloc =
-      glGetUniformLocation(S52ring_shader_program, "ring_width");
+  GLint ringWidthloc = s_ring_width;
   glUniform1f(ringWidthloc, arcw + (1 * outline_width));
 
   //  Visible sectors, rotated to vp orientation
@@ -7412,10 +7455,8 @@ int s52plib::RenderCARC_GLSL(ObjRazRules *rzRules, Rules *rules) {
     se += 360.;
   }
 
-  GLint sector1loc = glGetUniformLocation(S52ring_shader_program, "sector_1");
-  glUniform1f(sector1loc, (sb * PI / 180.));
-  GLint sector2loc = glGetUniformLocation(S52ring_shader_program, "sector_2");
-  glUniform1f(sector2loc, (se * PI / 180.));
+  glUniform1f(s_ring_s1, (sb * PI / 180.));
+  glUniform1f(s_ring_s2, (se * PI / 180.));
 
   // Rotate and translate
   mat4x4 I;
@@ -7423,9 +7464,7 @@ int s52plib::RenderCARC_GLSL(ObjRazRules *rzRules, Rules *rules) {
 
   mat4x4_translate_in_place(I, dr.m_x, dr.m_y, 0);
 
-  GLint matloc =
-      glGetUniformLocation(S52ring_shader_program, "TransformMatrix");
-  glUniformMatrix4fv(matloc, 1, GL_FALSE, (const GLfloat *)I);
+  glUniformMatrix4fv(s_ring_mat, 1, GL_FALSE, (const GLfloat *)I);
 
   // Perform the actual drawing.
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -7449,9 +7488,7 @@ int s52plib::RenderCARC_GLSL(ObjRazRules *rzRules, Rules *rules) {
   // Restore the per-object transform to Identity Matrix
   mat4x4 IM;
   mat4x4_identity(IM);
-  GLint matlocf =
-      glGetUniformLocation(S52ring_shader_program, "TransformMatrix");
-  glUniformMatrix4fv(matlocf, 1, GL_FALSE, (const GLfloat *)IM);
+  glUniformMatrix4fv(s_ring_mat, 1, GL_FALSE, (const GLfloat *)IM);
   glUseProgram(0);
   glDisableVertexAttribArray(mPosAttrib);
 
@@ -11407,6 +11444,8 @@ void s52plib::SetQualityOfData(bool val) {
 void s52plib::ClearTextList(void) {
   //      Clear the current text rectangle list
   m_textObjList.Clear();
+  m_textRectGrid.clear();
+  m_textObjSet.clear();
 }
 
 bool s52plib::EnableGLLS(bool b_enable) {

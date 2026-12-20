@@ -27,6 +27,10 @@
 #define _S52PLIB_H_
 
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
 #include "s52s57.h"  //types
 
 class wxGLContext;
@@ -611,6 +615,8 @@ private:
   int m_colortable_index_save;
 
   TextObjList m_textObjList;
+  std::unordered_map<int64_t, std::vector<S52_TextC *>> m_textRectGrid;
+  std::unordered_set<S52_TextC *> m_textObjSet;
 
   wxString m_ColorScheme;
 
