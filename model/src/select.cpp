@@ -234,9 +234,22 @@ bool Select::UpdateSelectableRouteSegments(RoutePoint *prp) {
   return ret;
 }
 
+namespace {
+constexpr double kSelectGridCell = 0.001;  // degrees
+
+inline int64_t SelectCellKey(int x, int y) {
+  return (static_cast<int64_t>(static_cast<uint32_t>(x)) << 32) |
+         static_cast<uint32_t>(y);
+}
+
+inline bool ValidGridCoord(float lat, float lon) {
+  return std::isfinite(lat) && std::isfinite(lon) && lat >= -90.0f &&
+         lat <= 90.0f && lon >= -360.0f && lon <= 360.0f;
+}
+}  // namespace
+
 SelectItem *Select::AddSelectablePoint(float slat, float slon,
                                        const void *pdata, int fseltype) {
-  m_index_dirty = true;
   SelectItem *pSelItem = new SelectItem;
   if (pSelItem) {
     pSelItem->m_slat = slat;
@@ -246,9 +259,74 @@ SelectItem *Select::AddSelectablePoint(float slat, float slon,
     pSelItem->m_pData1 = pdata;
 
     pSelectList->push_back(pSelItem);
+    if (fseltype == SELTYPE_AISTARGET && pdata) {
+      m_ais_point_map[pdata] = pSelItem;
+    }
+    if (!m_index_dirty) {
+      if (ValidGridCoord(slat, slon)) {
+        int cx = static_cast<int>(std::floor(slon / kSelectGridCell));
+        int cy = static_cast<int>(std::floor(slat / kSelectGridCell));
+        m_point_grid[SelectCellKey(cx, cy)].push_back(pSelItem);
+      } else {
+        m_large_items.push_back(pSelItem);
+      }
+    }
   }
 
   return pSelItem;
+}
+
+SelectItem *Select::UpsertSelectablePoint(float slat, float slon,
+                                          const void *pdata, int fseltype) {
+  if (fseltype == SELTYPE_AISTARGET && pdata) {
+    auto it = m_ais_point_map.find(pdata);
+    if (it != m_ais_point_map.end() && it->second) {
+      SelectItem *item = it->second;
+      if (!m_index_dirty) {
+        const bool old_ok = ValidGridCoord(item->m_slat, item->m_slon);
+        const bool new_ok = ValidGridCoord(slat, slon);
+        const int old_cx =
+            old_ok ? static_cast<int>(std::floor(item->m_slon / kSelectGridCell))
+                   : 0;
+        const int old_cy =
+            old_ok ? static_cast<int>(std::floor(item->m_slat / kSelectGridCell))
+                   : 0;
+        const int new_cx =
+            new_ok ? static_cast<int>(std::floor(slon / kSelectGridCell)) : 0;
+        const int new_cy =
+            new_ok ? static_cast<int>(std::floor(slat / kSelectGridCell)) : 0;
+        if (old_ok != new_ok || old_cx != new_cx || old_cy != new_cy) {
+          if (old_ok) {
+            auto git = m_point_grid.find(SelectCellKey(old_cx, old_cy));
+            if (git != m_point_grid.end()) {
+              auto &vec = git->second;
+              auto vit = std::find(vec.begin(), vec.end(), item);
+              if (vit != vec.end()) {
+                *vit = vec.back();
+                vec.pop_back();
+              }
+            }
+          } else {
+            auto vit =
+                std::find(m_large_items.begin(), m_large_items.end(), item);
+            if (vit != m_large_items.end()) {
+              *vit = m_large_items.back();
+              m_large_items.pop_back();
+            }
+          }
+          if (new_ok) {
+            m_point_grid[SelectCellKey(new_cx, new_cy)].push_back(item);
+          } else {
+            m_large_items.push_back(item);
+          }
+        }
+      }
+      item->m_slat = slat;
+      item->m_slon = slon;
+      return item;
+    }
+  }
+  return AddSelectablePoint(slat, slon, pdata, fseltype);
 }
 
 /*
@@ -261,8 +339,11 @@ bool Select::DeleteAllPoints( void )
 */
 
 bool Select::DeleteSelectablePoint(void *pdata, int SeltypeToDelete) {
-  m_index_dirty = true;
   if (!pdata) return false;
+  if (SeltypeToDelete == SELTYPE_AISTARGET) {
+    m_ais_point_map.erase(pdata);
+  }
+  m_index_dirty = true;
 
   auto removed_begin =
       std::remove_if(pSelectList->begin(), pSelectList->end(),
@@ -281,6 +362,9 @@ bool Select::DeleteSelectablePoint(void *pdata, int SeltypeToDelete) {
 }
 
 bool Select::DeleteAllSelectableTypePoints(int SeltypeToDelete) {
+  if (SeltypeToDelete == SELTYPE_AISTARGET) {
+    m_ais_point_map.clear();
+  }
   m_index_dirty = true;
   auto removed_begin =
       std::remove_if(pSelectList->begin(), pSelectList->end(),
@@ -447,15 +531,6 @@ void Select::CalcSelectRadius(SelectCtx &ctx) {
   selectRadius = pixelRadius / (ctx.scale * 1852 * 60);
 }
 
-namespace {
-constexpr double kSelectGridCell = 0.001;  // degrees
-
-inline int64_t SelectCellKey(int x, int y) {
-  return (static_cast<int64_t>(static_cast<uint32_t>(x)) << 32) |
-         static_cast<uint32_t>(y);
-}
-}  // namespace
-
 void Select::EnsureIndex() {
   if (!m_index_dirty) return;
   m_point_grid.clear();
@@ -506,20 +581,33 @@ void Select::EnsureIndex() {
 }
 
 void Select::CollectCandidates(float slat, float slon, bool segments) {
-  EnsureIndex();
   m_candidates.clear();
-  if (++m_seen_stamp == 0) {
-    for (SelectItem* item : *pSelectList) item->m_seen_stamp = 0;
-    m_seen_stamp = 1;
-  }
-
   if (!std::isfinite(slat) || !std::isfinite(slon)) return;
+  const size_t total = pSelectList->size();
+  if (total == 0) return;
+
   const double r = selectRadius;
   int minx = static_cast<int>(std::floor((slon - r) / kSelectGridCell));
   int maxx = static_cast<int>(std::floor((slon + r) / kSelectGridCell));
   int miny = static_cast<int>(std::floor((slat - r) / kSelectGridCell));
   int maxy = static_cast<int>(std::floor((slat + r) / kSelectGridCell));
   double nx = maxx - minx + 1.0, ny = maxy - miny + 1.0;
+
+  // For small lists or zoomed-out radii where probing grid cells would touch
+  // more buckets than items exist, a direct linear scan avoids both grid
+  // rebuilds and thousands of empty hash lookups.
+  if (total < 256 || nx * ny > 16384.0 ||
+      nx * ny > static_cast<double>(total)) {
+    m_candidates.assign(pSelectList->begin(), pSelectList->end());
+    return;
+  }
+
+  EnsureIndex();
+  if (++m_seen_stamp == 0) {
+    for (SelectItem* item : *pSelectList) item->m_seen_stamp = 0;
+    m_seen_stamp = 1;
+  }
+
   Grid& grid = segments ? m_segment_grid : m_point_grid;
 
   auto add_item = [&](SelectItem* item) {
@@ -528,10 +616,6 @@ void Select::CollectCandidates(float slat, float slon, bool segments) {
     m_candidates.push_back(item);
   };
 
-  if (nx * ny > 16384.0) {
-    for (SelectItem* item : *pSelectList) add_item(item);
-    return;
-  }
   for (int y = miny; y <= maxy; y++)
     for (int x = minx; x <= maxx; x++) {
       auto it = grid.find(SelectCellKey(x, y));

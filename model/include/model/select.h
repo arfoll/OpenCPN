@@ -97,6 +97,8 @@ public:
   //      e.g. Tides/Currents and AIS Targets
   SelectItem *AddSelectablePoint(float slat, float slon, const void *data,
                                  int fseltype);
+  SelectItem *UpsertSelectablePoint(float slat, float slon, const void *data,
+                                    int fseltype);
   bool DeleteAllPoints(void);
   bool DeleteSelectablePoint(void *data, int SeltypeToDelete);
   bool ModifySelectablePoint(float slat, float slon, void *data, int fseltype);
@@ -123,6 +125,7 @@ private:
   using Grid = std::unordered_map<int64_t, std::vector<SelectItem*>>;
   Grid m_point_grid;
   Grid m_segment_grid;
+  std::unordered_map<const void*, SelectItem*> m_ais_point_map;
   std::vector<SelectItem*> m_large_items;
   std::vector<SelectItem*> m_candidates;
   bool m_index_dirty = true;

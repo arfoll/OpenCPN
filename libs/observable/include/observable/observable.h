@@ -114,6 +114,9 @@ public:
 
   ~Observable() override = default;
 
+  /** Return true if at least one listener is registered for this key. */
+  bool HasListeners() const;
+
   /** Notify all listeners to configured key about variable change. */
   virtual void Notify();
 

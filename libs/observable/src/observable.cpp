@@ -86,6 +86,11 @@ bool Observable::Unlisten(wxEvtHandler* listener, wxEventType ev_type) {
   return true;
 }
 
+bool Observable::HasListeners() const {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  return !m_list.listeners.empty();
+}
+
 void Observable::Notify(const std::shared_ptr<const void>& ptr,
                         const std::string& s, int num, void* client_data) {
   std::lock_guard<std::mutex> lock(m_mutex);

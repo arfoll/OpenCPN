@@ -3214,9 +3214,8 @@ AisError AisDecoder::DecodeN0183(const wxString &str) {
     else
       last_report_ticks = now.GetTicks();
 
-    // Delete the stale AIS Target selectable point
-    if (pStaleTarget)
-      pSelectAIS->DeleteSelectablePoint((void *)mmsi_long, SELTYPE_AISTARGET);
+    // Keep existing AIS selectable point in place and update it in O(1) below
+    // via UpsertSelectablePoint instead of deleting and re-adding on every msg.
 
     if (pTargetData) {
       if (gpsg_mmsi) {
@@ -3400,7 +3399,7 @@ void AisDecoder::CommitAISTarget(
     if (!pTargetData->b_OwnShip) {
       if (pTargetData->b_positionOnceValid) {
         long mmsi_long = pTargetData->MMSI;
-        SelectItem *pSel = pSelectAIS->AddSelectablePoint(
+        SelectItem *pSel = pSelectAIS->UpsertSelectablePoint(
             pTargetData->Lat, pTargetData->Lon, (void *)mmsi_long,
             SELTYPE_AISTARGET);
         pSel->SetUserData(pTargetData->MMSI);
@@ -3411,9 +3410,14 @@ void AisDecoder::CommitAISTarget(
 
       //    Update this target's track
       if (pTargetData->b_show_track) UpdateOneTrack(pTargetData.get());
+    } else if (!new_target) {
+      long mmsi_long = pTargetData->MMSI;
+      pSelectAIS->DeleteSelectablePoint((void *)mmsi_long, SELTYPE_AISTARGET);
     }
     // TODO add ais message call
-    plugin_msg_evt.Notify(std::make_shared<AisTargetData>(*pTargetData), "");
+    if (plugin_msg_evt.HasListeners()) {
+      plugin_msg_evt.Notify(std::make_shared<AisTargetData>(*pTargetData), "");
+    }
   } else {
     //             printf("Unrecognised AIS message ID: %d\n",
     //             pTargetData->MID);
@@ -3426,7 +3430,7 @@ void AisDecoder::CommitAISTarget(
       if (!pTargetData->b_OwnShip) {
         if (pTargetData->b_positionOnceValid) {
           long mmsi_long = pTargetData->MMSI;
-          SelectItem *pSel = pSelectAIS->AddSelectablePoint(
+          SelectItem *pSel = pSelectAIS->UpsertSelectablePoint(
               pTargetData->Lat, pTargetData->Lon, (void *)mmsi_long,
               SELTYPE_AISTARGET);
           pSel->SetUserData(pTargetData->MMSI);
