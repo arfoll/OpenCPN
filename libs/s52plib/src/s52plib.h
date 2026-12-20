@@ -329,6 +329,8 @@ public:
   int RenderObjectToGL(const wxGLContext &glcc, ObjRazRules *rzRules);
   int RenderAreaToGL(const wxGLContext &glcc, ObjRazRules *rzRules);
   int RenderObjectToGLText(const wxGLContext &glcc, ObjRazRules *rzRules);
+  void BeginRasterSymbolBatch();
+  void FlushRasterSymbolBatch();
 
   bool EnableGLLS(bool benable);
 
@@ -661,6 +663,13 @@ private:
   LLBBox reducedBBox;
   std::unordered_map<std::string, int> vector_symbol_cache;
   std::unordered_map<std::string, int> lc_vector_symbol_cache;
+
+  // Batched rendering of raster point symbols (one textured quad per symbol,
+  // all sharing the chart symbol atlas).
+  bool m_rasterBatchActive = false;
+  unsigned int m_rasterBatchTex = 0;
+  std::vector<float> m_rasterBatchPos;
+  std::vector<float> m_rasterBatchUV;
 };
 
 #define HPGL_FILLED true

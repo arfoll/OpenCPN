@@ -32,6 +32,7 @@
 #endif  // precompiled headers
 
 #include <math.h>
+#include <vector>
 #include <ctime>
 #include <stdlib.h>
 
@@ -2028,13 +2029,26 @@ bool s52plib::RenderText(wxDC *pdc, S52_TextC *ptext, double x, double y,
           coords[4] = 0;
           coords[5] = ptext->RGBA_height;
 
+          static GLuint cached_text_prog = 0;
+          static GLint s_text_pos_attrib = -1;
+          static GLint s_text_uv_attrib = -1;
+          static GLint s_text_tex_uni = -1;
+          static GLint s_text_mat_loc = -1;
+          if (cached_text_prog != S52texture_2D_shader_program) {
+            cached_text_prog = S52texture_2D_shader_program;
+            s_text_pos_attrib =
+                glGetAttribLocation(S52texture_2D_shader_program, "position");
+            s_text_uv_attrib =
+                glGetAttribLocation(S52texture_2D_shader_program, "aUV");
+            s_text_tex_uni =
+                glGetUniformLocation(S52texture_2D_shader_program, "uTex");
+            s_text_mat_loc = glGetUniformLocation(S52texture_2D_shader_program,
+                                                  "TransformMatrix");
+          }
           glUseProgram(S52texture_2D_shader_program);
 
-          // Get pointers to the attributes in the program.
-          GLint mPosAttrib =
-              glGetAttribLocation(S52texture_2D_shader_program, "position");
-          GLint mUvAttrib =
-              glGetAttribLocation(S52texture_2D_shader_program, "aUV");
+          GLint mPosAttrib = s_text_pos_attrib;
+          GLint mUvAttrib = s_text_uv_attrib;
 
           // Select the active texture unit.
           glActiveTexture(GL_TEXTURE0);
@@ -2043,9 +2057,7 @@ bool s52plib::RenderText(wxDC *pdc, S52_TextC *ptext, double x, double y,
           glBindTexture(GL_TEXTURE_2D, ptext->texobj);
 
           // Set up the texture sampler to texture unit 0
-          GLint texUni =
-              glGetUniformLocation(S52texture_2D_shader_program, "uTex");
-          glUniform1i(texUni, 0);
+          glUniform1i(s_text_tex_uni, 0);
 
           // Disable VBO's (vertex buffer objects) for attributes.
           glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -2071,9 +2083,8 @@ bool s52plib::RenderText(wxDC *pdc, S52_TextC *ptext, double x, double y,
           mat4x4_rotate_Z(Q, I, -vp_plib.rotation);
           mat4x4_translate_in_place(Q, xadjust, yadjust, 0);
 
-          GLint matloc = glGetUniformLocation(S52texture_2D_shader_program,
-                                              "TransformMatrix");
-          glUniformMatrix4fv(matloc, 1, GL_FALSE, (const GLfloat *)Q);
+          glUniformMatrix4fv(s_text_mat_loc, 1, GL_FALSE,
+                             (const GLfloat *)Q);
 
           // Perform the actual drawing.
           glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -2081,9 +2092,8 @@ bool s52plib::RenderText(wxDC *pdc, S52_TextC *ptext, double x, double y,
           // Restore the per-object transform to Identity Matrix
           mat4x4 IM;
           mat4x4_identity(IM);
-          GLint matlocf = glGetUniformLocation(S52texture_2D_shader_program,
-                                               "TransformMatrix");
-          glUniformMatrix4fv(matlocf, 1, GL_FALSE, (const GLfloat *)IM);
+          glUniformMatrix4fv(s_text_mat_loc, 1, GL_FALSE,
+                             (const GLfloat *)IM);
 
           glDisableVertexAttribArray(mPosAttrib);
           glDisableVertexAttribArray(mUvAttrib);
@@ -3131,6 +3141,51 @@ wxImage s52plib::RuleXBMToImage(Rule *prule) {
   return Image;
 }
 
+void s52plib::BeginRasterSymbolBatch() {
+  m_rasterBatchActive = true;
+  m_rasterBatchTex = 0;
+  m_rasterBatchPos.clear();
+  m_rasterBatchUV.clear();
+  if (m_rasterBatchPos.capacity() < 24576) m_rasterBatchPos.reserve(24576);
+  if (m_rasterBatchUV.capacity() < 24576) m_rasterBatchUV.reserve(24576);
+}
+
+void s52plib::FlushRasterSymbolBatch() {
+  m_rasterBatchActive = false;
+  if (m_rasterBatchPos.empty()) return;
+#ifdef ocpnUSE_GL
+  if (!m_pdc && pCtexture_2D_shader_program[0] && m_rasterBatchTex) {
+    glEnable(GL_BLEND);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, m_rasterBatchTex);
+
+    pCtexture_2D_shader_program[0]->Bind();
+    glActiveTexture(GL_TEXTURE0);
+    pCtexture_2D_shader_program[0]->SetUniform1i("uTex", 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    pCtexture_2D_shader_program[0]->SetAttributePointerf(
+        "position", m_rasterBatchPos.data());
+    pCtexture_2D_shader_program[0]->SetAttributePointerf("aUV",
+                                                         m_rasterBatchUV.data());
+    mat4x4 IM;
+    mat4x4_identity(IM);
+    pCtexture_2D_shader_program[0]->SetUniformMatrix4fv(
+        "TransformMatrix", (GLfloat *)IM);
+    glDrawArrays(GL_TRIANGLES, 0,
+                 (GLsizei)(m_rasterBatchPos.size() / 2));
+    pCtexture_2D_shader_program[0]->SetUniformMatrix4fv(
+        "TransformMatrix", (GLfloat *)IM);
+    pCtexture_2D_shader_program[0]->UnBind();
+    glDisable(m_TextureFormat);
+    glDisable(GL_BLEND);
+  }
+#endif
+  m_rasterBatchPos.clear();
+  m_rasterBatchUV.clear();
+  m_rasterBatchTex = 0;
+}
+
 //
 //      Render Raster Symbol
 //      Symbol is instantiated as a bitmap the first time it is needed
@@ -3217,7 +3272,20 @@ bool s52plib::RenderRasterSymbol(ObjRazRules *rzRules, Rule *prule, wxPoint2DDou
   unsigned int texture = 0;
   wxRect texrect;
   if (!m_pdc) {
-    texture = m_chartSymbols.GetGLTextureRect(texrect, prule->name.SYNM);
+    if (prule->cache_tex_id) {
+      texture = prule->cache_tex_id;
+      texrect = wxRect(prule->cache_tex_x, prule->cache_tex_y,
+                       prule->cache_tex_w, prule->cache_tex_h);
+    } else {
+      texture = m_chartSymbols.GetGLTextureRect(texrect, prule->name.SYNM);
+      if (texture) {
+        prule->cache_tex_id = texture;
+        prule->cache_tex_x = texrect.x;
+        prule->cache_tex_y = texrect.y;
+        prule->cache_tex_w = texrect.width;
+        prule->cache_tex_h = texrect.height;
+      }
+    }
     if (texture) {
       prule->parm2 = texrect.width * scale_factor;
       prule->parm3 = texrect.height * scale_factor;
@@ -3239,7 +3307,11 @@ bool s52plib::RenderRasterSymbol(ObjRazRules *rzRules, Rule *prule, wxPoint2DDou
     // If the requested scaled symbol size is not the same as is currently
     // cached, we have to dump the cache
     wxRect trect;
-    m_chartSymbols.GetGLTextureRect(trect, prule->name.SYNM);
+    if (prule->cache_tex_id)
+      trect = wxRect(prule->cache_tex_x, prule->cache_tex_y,
+                     prule->cache_tex_w, prule->cache_tex_h);
+    else
+      m_chartSymbols.GetGLTextureRect(trect, prule->name.SYNM);
     if (prule->parm2 != (int)(trect.width * scale_factor)) b_dump_cache = true;
 
     wxBitmap *pbm = NULL;
@@ -3389,6 +3461,57 @@ bool s52plib::RenderRasterSymbol(ObjRazRules *rzRules, Rule *prule, wxPoint2DDou
   if (!m_pdc)  // opengl
   {
 #ifdef ocpnUSE_GL
+    if (m_rasterBatchActive && texture) {
+      if (m_rasterBatchTex && m_rasterBatchTex != texture) {
+        FlushRasterSymbolBatch();
+        m_rasterBatchActive = true;
+      }
+      m_rasterBatchTex = texture;
+
+      int w0 = texrect.width, h0 = texrect.height;
+      float tx1 = texrect.x, ty1 = texrect.y;
+      float tx2 = tx1 + w0, ty2 = ty1 + h0;
+      if (m_TextureFormat == GL_TEXTURE_2D) {
+        wxSize size = m_chartSymbols.GLTextureSize();
+        float rb_x = size.x, rb_y = size.y;
+        tx1 /= rb_x, tx2 /= rb_x;
+        ty1 /= rb_y, ty2 /= rb_y;
+      }
+
+      float w = w0 * scale_factor, h = h0 * scale_factor;
+
+      if (fabs(vp_plib.rotation) <= 1e-9) {
+        float x0 = (float)r.m_x - pivot_x;
+        float y0 = (float)r.m_y - pivot_y;
+        float x1 = x0 + w, y1 = y0 + h;
+        float p[12] = {x0, y0, x1, y0, x0, y1,
+                       x1, y0, x1, y1, x0, y1};
+        float q[12] = {tx1, ty1, tx2, ty1, tx1, ty2,
+                       tx2, ty1, tx2, ty2, tx1, ty2};
+        m_rasterBatchPos.insert(m_rasterBatchPos.end(), p, p + 12);
+        m_rasterBatchUV.insert(m_rasterBatchUV.end(), q, q + 12);
+      } else {
+        // Match the per-symbol TransformMatrix exactly, but bake it into the
+        // quad vertices so all raster symbols can share one textured draw call.
+        mat4x4 I, Q;
+        mat4x4_identity(I);
+        mat4x4_translate_in_place(I, r.m_x, r.m_y, 0);
+        mat4x4_rotate_Z(Q, I, -vp_plib.rotation);
+        mat4x4_translate_in_place(Q, -pivot_x, -pivot_y, 0);
+        auto emit = [&](float lx, float ly, float u, float v) {
+          m_rasterBatchPos.push_back(Q[0][0] * lx + Q[1][0] * ly + Q[3][0]);
+          m_rasterBatchPos.push_back(Q[0][1] * lx + Q[1][1] * ly + Q[3][1]);
+          m_rasterBatchUV.push_back(u);
+          m_rasterBatchUV.push_back(v);
+        };
+        emit(0, 0, tx1, ty1);
+        emit(w, 0, tx2, ty1);
+        emit(0, h, tx1, ty2);
+        emit(w, 0, tx2, ty1);
+        emit(w, h, tx2, ty2);
+        emit(0, h, tx1, ty2);
+      }
+    } else {
     glEnable(GL_BLEND);
 
     if (texture) {
@@ -3496,6 +3619,7 @@ bool s52plib::RenderRasterSymbol(ObjRazRules *rzRules, Rule *prule, wxPoint2DDou
     }
 
     glDisable(GL_BLEND);
+    }
 #endif
   } else {
     if (!(prule->pixelPtr))  // This symbol requires manual alpha blending
@@ -3572,8 +3696,15 @@ bool s52plib::RenderRasterSymbol(ObjRazRules *rzRules, Rule *prule, wxPoint2DDou
   //  so that subsequent drawing operations will redraw the item fully
   //  We expand the object's BBox to account for objects rendered by multiple
   //  symbols, such as SOUNGD. so that expansions are cumulative.
-  if (rzRules->obj->Primitive_type == GEO_POINT)
-    rzRules->obj->BBObj.Expand(symbox);
+  if (rzRules->obj->Primitive_type == GEO_POINT) {
+    LLBBox &bb = rzRules->obj->BBObj;
+    bool contained = bb.GetValid() &&
+                     bb.GetMinLat() <= symbox.GetMinLat() &&
+                     bb.GetMaxLat() >= symbox.GetMaxLat() &&
+                     bb.GetMinLon() <= symbox.GetMinLon() &&
+                     bb.GetMaxLon() >= symbox.GetMaxLon();
+    if (!contained) bb.Expand(symbox);
+  }
 
   return true;
 }
@@ -6540,6 +6671,32 @@ void s52plib::draw_lc_poly(wxDC *pdc, wxColor &color, int width, wxPoint *ptp,
   int ymin_ = pbb.y - vp_plib.rv_rect.height / 2;
   int ymax_ = ymin_ + vp_plib.rv_rect.height;
 
+  // On GL partial (FBO strip) renders the GPU scissor already restricts the
+  // result to the reduced render bbox.  Clip complex-line generation to that
+  // same rect so we do not walk and emit symbols for the entire chart.
+  if (!pdc) {
+    LLBBox rb = GetReducedBBox();
+    if (rb.GetValid()) {
+      wxPoint p1 = GetPixFromLL(rb.GetMaxLat(), rb.GetMinLon());
+      wxPoint p2 = GetPixFromLL(rb.GetMaxLat(), rb.GetMaxLon());
+      wxPoint p3 = GetPixFromLL(rb.GetMinLat(), rb.GetMinLon());
+      wxPoint p4 = GetPixFromLL(rb.GetMinLat(), rb.GetMaxLon());
+      if (p1.x != INVALID_COORD && p2.x != INVALID_COORD &&
+          p3.x != INVALID_COORD && p4.x != INVALID_COORD) {
+        int xminr = wxMin(wxMin(p1.x, p2.x), wxMin(p3.x, p4.x)) - 4;
+        int xmaxr = wxMax(wxMax(p1.x, p2.x), wxMax(p3.x, p4.x)) + 4;
+        int yminr = wxMin(wxMin(p1.y, p2.y), wxMin(p3.y, p4.y)) - 4;
+        int ymaxr = wxMax(wxMax(p1.y, p2.y), wxMax(p3.y, p4.y)) + 4;
+        if (xmaxr > xminr && ymaxr > yminr) {
+          xmin_ = xminr;
+          xmax_ = xmaxr;
+          ymin_ = yminr;
+          ymax_ = ymaxr;
+        }
+      }
+    }
+  }
+
   int x0, y0, x1, y1;
 
   if (pdc) {
@@ -6633,14 +6790,12 @@ void s52plib::draw_lc_poly(wxDC *pdc, wxColor &color, int width, wxPoint *ptp,
   }  // if pdc
   else  // opengl
   {
-    //    Set up the color
 #ifdef ocpnUSE_GL
     // Adjust line width up a bit, to improve render quality for
     // GL_BLEND/GL_LINE_SMOOTH
     float awidth = wxMax(m_GLMinCartographicLineWidth, (float)width * 0.7);
     awidth = wxMax(awidth, 1.5);
     glLineWidth(awidth);
-#endif
 
     int start_seg = 0;
     int end_seg = npt - 1;
@@ -6655,11 +6810,46 @@ void s52plib::draw_lc_poly(wxDC *pdc, wxColor &color, int width, wxPoint *ptp,
     float dx, dy, seg_len, theta;
     ClipResult res;
 
+    float colorv[4];
+    colorv[0] = color.Red() / float(256);
+    colorv[1] = color.Green() / float(256);
+    colorv[2] = color.Blue() / float(256);
+    colorv[3] = 1.0;
+
+    // Batch all contiguous plain line segments into a single GL draw call.
+    // This routine is called for every boundary/border feature in view, so
+    // per-segment shader binds and draws used to dominate pan frames.
+    std::vector<float> segbuf;
+    segbuf.reserve((size_t)wxMax(npt, 2) * 4);
+    auto flush_segments = [&]() {
+      if (segbuf.empty()) return;
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_BLEND);
+      if (m_GLLineSmoothing) {
+        glEnable(GL_LINE_SMOOTH);
+        glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      }
+      CGLShaderProgram *shader = pCcolor_tri_shader_program[0];
+      shader->Bind();
+      glBindBuffer(GL_ARRAY_BUFFER, 0);
+      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+      shader->SetUniform4fv("color", colorv);
+      GLint pos = shader->getAttributeLocation("position");
+      glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
+                            segbuf.data());
+      glEnableVertexAttribArray(pos);
+      glDrawArrays(GL_LINES, 0, (GLsizei)(segbuf.size() / 2));
+      glDisableVertexAttribArray(pos);
+      shader->UnBind();
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
+      segbuf.clear();
+    };
+
     bool done = false;
     int iseg = start_seg;
     while (!done) {
       // Do not bother with segments that are invisible
-
       x0 = ptp[iseg].x;
       y0 = ptp[iseg].y;
       x1 = ptp[iseg + inc].x;
@@ -6670,7 +6860,6 @@ void s52plib::draw_lc_poly(wxDC *pdc, wxColor &color, int width, wxPoint *ptp,
 
       res = cohen_sutherland_line_clip_i(&x0, &y0, &x1, &y1, xmin_, xmax_,
                                          ymin_, ymax_);
-
       if (res == Invisible) goto next_seg;
 
       dx = ptp[iseg + inc].x - ptp[iseg].x;
@@ -6678,11 +6867,11 @@ void s52plib::draw_lc_poly(wxDC *pdc, wxColor &color, int width, wxPoint *ptp,
       seg_len = sqrt(dx * dx + dy * dy);
 
       if (seg_len >= 1.0) {
-        if (seg_len <= sym_len * sym_factor) {
+        float spacing = sym_len * sym_factor;
+        if (seg_len <= spacing) {
           int xst1 = ptp[iseg].x;
           int yst1 = ptp[iseg].y;
           float xst2, yst2;
-
           if (seg_len >= sym_len) {
             xst2 = xst1 + (sym_len * dx / seg_len);
             yst2 = yst1 + (sym_len * dy / seg_len);
@@ -6690,127 +6879,64 @@ void s52plib::draw_lc_poly(wxDC *pdc, wxColor &color, int width, wxPoint *ptp,
             xst2 = ptp[iseg + inc].x;
             yst2 = ptp[iseg + inc].y;
           }
-
-          //      Enable anti-aliased lines, at best quality
-#ifndef __OCPN__ANDROID__
-          glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-          glEnable(GL_BLEND);
-
-          if (m_GLLineSmoothing) {
-            glEnable(GL_LINE_SMOOTH);
-            glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
-          }
-#endif
-
-#ifdef ocpnUSE_GL
-          CGLShaderProgram *shader =
-              pCcolor_tri_shader_program[0 /*GetCanvasIndex()*/];
-          shader->Bind();
-
-          glBindBuffer(GL_ARRAY_BUFFER, 0);
-          glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-
-          float colorv[4];
-          colorv[0] = color.Red() / float(256);
-          colorv[1] = color.Green() / float(256);
-          colorv[2] = color.Blue() / float(256);
-          colorv[3] = 1.0;  // transparency;
-
-          shader->SetUniform4fv("color", colorv);
-
-          float pts[4];
-          pts[0] = xst1;
-          pts[1] = yst1;
-          pts[2] = xst2;
-          pts[3] = yst2;
-
-          GLint pos = shader->getAttributeLocation("position");
-          glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
-                                pts);
-          glEnableVertexAttribArray(pos);
-
-          glDrawArrays(GL_LINES, 0, 2);
-
-          shader->UnBind();
-
-          glDisable(GL_LINE_SMOOTH);
-          glDisable(GL_BLEND);
-#endif
+          // Submit the clipped portion (scissor still applies exact edges).
+          segbuf.push_back((float)x0);
+          segbuf.push_back((float)y0);
+          segbuf.push_back((float)x1);
+          segbuf.push_back((float)y1);
         } else {
-          float s = 0;
-          float xs = ptp[iseg].x;
-          float ys = ptp[iseg].y;
+          float ux = dx / seg_len, uy = dy / seg_len;
+          float xs0 = ptp[iseg].x, ys0 = ptp[iseg].y;
+          long long total = 0;
+          double ratio = seg_len / spacing;
+          if (ratio > 1.0) total = (long long)ceil(ratio - 1.0 - 1e-9);
 
-          while (s + (sym_len * sym_factor) < seg_len) {
-            r.m_x = xs;
-            r.m_y = ys;
+          // Range of symbol positions that can affect the clipped region.
+          float s0 = ((x0 - xs0) * dx + (y0 - ys0) * dy) / seg_len;
+          float s1 = ((x1 - xs0) * dx + (y1 - ys0) * dy) / seg_len;
+          if (s1 < s0) std::swap(s0, s1);
+          float margin = spacing + 64.0f;
+          long long k0 = 0;
+          if (s0 > margin)
+            k0 = (long long)ceil((s0 - margin) / spacing);
+          if (k0 < 0) k0 = 0;
+          long long k1 = total - 1;
+          long long k2 = (long long)floor((s1 + margin) / spacing);
+          if (k2 < k1) k1 = k2;
+          if (k0 <= k1 && k0 < total && k1 >= 0) {
+            float xs = xs0 + ux * spacing * k0;
+            float ys = ys0 + uy * spacing * k0;
+            theta = atan2f(dy, dx) * 180.0f / PI;
             char *str = draw_rule->vector.LVCT;
             char *col = draw_rule->colRef.LCRF;
             wxPoint pivot(draw_rule->pos.line.pivot_x.LICL,
                           draw_rule->pos.line.pivot_y.LIRW);
-
-            HPGL->SetTargetOpenGl();
-            HPGL->SetVP(&vp_plib);
-            theta = atan2f(dy, dx);
-            HPGL->Render(str, col, r, pivot, pivot, 1.0, theta * 180. / PI,
-                         false);
-
-            xs += sym_len * dx / seg_len * sym_factor;
-            ys += sym_len * dy / seg_len * sym_factor;
-            s += sym_len * sym_factor;
+            for (long long k = k0; k <= k1; ++k) {
+              flush_segments();
+              r.m_x = xs;
+              r.m_y = ys;
+              HPGL->SetTargetOpenGl();
+              HPGL->SetVP(&vp_plib);
+              HPGL->Render(str, col, r, pivot, pivot, 1.0, theta, false);
+              xs += ux * spacing;
+              ys += uy * spacing;
+            }
           }
-#ifndef __OCPN__ANDROID__
-          glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-          glEnable(GL_BLEND);
-
-          if (m_GLLineSmoothing) {
-            glEnable(GL_LINE_SMOOTH);
-            glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
-          }
-
-#endif
-
-#ifdef ocpnUSE_GL
-          CGLShaderProgram *shader =
-              pCcolor_tri_shader_program[0 /*GetCanvasIndex()*/];
-          shader->Bind();
-
-          glBindBuffer(GL_ARRAY_BUFFER, 0);
-          glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-
-          float colorv[4];
-          colorv[0] = color.Red() / float(256);
-          colorv[1] = color.Green() / float(256);
-          colorv[2] = color.Blue() / float(256);
-          colorv[3] = 1.0;  // transparency;
-
-          shader->SetUniform4fv("color", colorv);
-
-          float pts[4];
-          pts[0] = xs;
-          pts[1] = ys;
-          pts[2] = ptp[iseg + inc].x;
-          pts[3] = ptp[iseg + inc].y;
-
-          GLint pos = shader->getAttributeLocation("position");
-          glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
-                                pts);
-          glEnableVertexAttribArray(pos);
-
-          glDrawArrays(GL_LINES, 0, 2);
-          glDisableVertexAttribArray(pos);
-          shader->UnBind();
-
-          glDisable(GL_LINE_SMOOTH);
-          glDisable(GL_BLEND);
-#endif
+          // The remainder line starts where the original symbol loop ended.
+          float xr = xs0 + ux * spacing * total;
+          float yr = ys0 + uy * spacing * total;
+          segbuf.push_back(xr);
+          segbuf.push_back(yr);
+          segbuf.push_back((float)ptp[iseg + inc].x);
+          segbuf.push_back((float)ptp[iseg + inc].y);
         }
       }
     next_seg:
       iseg += inc;
       if (iseg == end_seg) done = true;
     }  // while
-
+    flush_segments();
+#endif
   }  // opengl
 }
 
@@ -6992,10 +7118,11 @@ int s52plib::RenderMPS(ObjRazRules *rzRules, Rules *rules) {
   // vp_local.SetRotationAngle(0.);
 
   SetupSoundingFont();
-  // Measure the size of a character
-  int charWidth, charHeight;
-  wxScreenDC sdc;
-  sdc.GetTextExtent("0", &charWidth, &charHeight, NULL, NULL, m_soundFont);
+  // Use the metrics cached when the sounding font was built.  Creating a
+  // wxScreenDC and measuring "0" here for every SOUNDG object was a major
+  // per-frame cost on dense ENC cells.
+  int charWidth = m_sounding_char_width;
+  int charHeight = m_sounding_char_height;
   wxRect soundBox = wxRect(0, 0, charWidth * 4, charHeight * 3 / 2);
 
   // We need a pixel bounding rectangle of the passed ViewPort.
@@ -10614,29 +10741,11 @@ bool s52plib::ObjectRenderCheckCS(ObjRazRules *rzRules) {
 }
 
 bool s52plib::ObjectRenderCheckPos(ObjRazRules *rzRules) {
-  if (rzRules->obj == NULL) return false;
-
-  // Of course, the object must be at least partly visible in the VPointCompat
-  const LLBBox &vpBox = GetBBox();
-  const LLBBox &testBox = rzRules->obj->BBObj;
-
-  if (vpBox.GetMaxLat() < testBox.GetMinLat() ||
-      vpBox.GetMinLat() > testBox.GetMaxLat())
-    return false;
-
-  if (vpBox.GetMaxLon() >= testBox.GetMinLon() &&
-      vpBox.GetMinLon() <= testBox.GetMaxLon())
-    return true;
-
-  if (vpBox.GetMaxLon() >= testBox.GetMinLon() + 360 &&
-      vpBox.GetMinLon() <= testBox.GetMaxLon() + 360)
-    return true;
-
-  if (vpBox.GetMaxLon() >= testBox.GetMinLon() - 360 &&
-      vpBox.GetMinLon() <= testBox.GetMaxLon() - 360)
-    return true;
-
-  return false;
+  // Use the (possibly clipped) render region.  reducedBBox is initialized to
+  // the full viewport and is narrowed for partial FBO/pan updates, so this is
+  // safe for full renders and skips CPU rule evaluation for objects outside
+  // a freshly exposed strip.
+  return ObjectRenderCheckPosReduced(rzRules);
 }
 
 bool s52plib::ObjectRenderCheckPosReduced(ObjRazRules *rzRules) {

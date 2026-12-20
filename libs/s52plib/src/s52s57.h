@@ -220,6 +220,14 @@ typedef struct _Rule {
   int parm7;
   void *pixelPtr;  // opaque pointer
 
+  // Cached raster-symbol atlas lookup (chart symbols live in one texture atlas
+  // whose rectangle per symbol never changes after chartsymbols.xml is loaded).
+  int cache_tex_id;
+  int cache_tex_x;
+  int cache_tex_y;
+  int cache_tex_w;
+  int cache_tex_h;
+
 } Rule;
 
 typedef struct _Rules {

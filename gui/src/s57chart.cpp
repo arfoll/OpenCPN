@@ -1748,6 +1748,7 @@ bool s57chart::DoRenderOnGL(const wxGLContext &glc, const ViewPort &VPoint) {
   // qDebug() << "Done areas" << sw.GetTime();
 
   //    Render the lines and points
+  ps52plib->BeginRasterSymbolBatch();
   for (i = 0; i < PRIO_NUM; ++i) {
     if (ps52plib->m_nBoundaryStyle == SYMBOLIZED_BOUNDARIES)
       top = razRules[i][4];  // Area Symbolized Boundaries
@@ -1787,6 +1788,7 @@ bool s57chart::DoRenderOnGL(const wxGLContext &glc, const ViewPort &VPoint) {
       ps52plib->RenderObjectToGL(glc, crnt);
     }
   }
+  ps52plib->FlushRasterSymbolBatch();
   // qDebug() << "Done Points" << sw.GetTime();
 
 #endif  // #ifdef ocpnUSE_GL
