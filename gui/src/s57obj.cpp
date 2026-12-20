@@ -109,6 +109,15 @@
 #include "gl_chart_canvas.h"
 #endif
 
+namespace {
+struct S57AttrBlock {
+  S57AttrBlock* next;
+  size_t used;
+  size_t cap;
+  char data[];
+};
+}  // namespace
+
 //----------------------------------------------------------------------------------
 //      S57Obj CTOR
 //----------------------------------------------------------------------------------
@@ -134,7 +143,13 @@ S57Obj::~S57Obj() {
       delete attVal;
     }
     free(att_array);
-    free(m_attr_arena);
+    S57AttrBlock* block = reinterpret_cast<S57AttrBlock*>(m_attr_arena);
+    while (block) {
+      S57AttrBlock* next = block->next;
+      free(block);
+      block = next;
+    }
+    m_attr_arena = nullptr;
 
     if (pPolyTessGeo) {
 #ifdef ocpnUSE_GL
@@ -235,18 +250,20 @@ S57Obj::S57Obj(const char *featureName) {
 
 namespace {
 void* S57AttrArenaAlloc(S57Obj* obj, size_t nbytes) {
-  size_t used = (obj->m_attr_arena_used + 7) & ~size_t(7);
-  size_t need = used + nbytes;
-  if (need > obj->m_attr_arena_cap) {
-    size_t newcap = obj->m_attr_arena_cap ? obj->m_attr_arena_cap * 2 : 512;
-    while (newcap < need) newcap *= 2;
-    char* p = static_cast<char*>(realloc(obj->m_attr_arena, newcap));
-    if (!p) return nullptr;
-    obj->m_attr_arena = p;
-    obj->m_attr_arena_cap = newcap;
+  nbytes = (nbytes + 7) & ~size_t(7);
+  S57AttrBlock* block = reinterpret_cast<S57AttrBlock*>(obj->m_attr_arena);
+  if (!block || block->used + nbytes > block->cap) {
+    size_t cap = nbytes > 512 ? nbytes : 512;
+    block = static_cast<S57AttrBlock*>(
+        malloc(sizeof(S57AttrBlock) + cap));
+    if (!block) return nullptr;
+    block->next = reinterpret_cast<S57AttrBlock*>(obj->m_attr_arena);
+    block->used = 0;
+    block->cap = cap;
+    obj->m_attr_arena = reinterpret_cast<char*>(block);
   }
-  void* result = obj->m_attr_arena + used;
-  obj->m_attr_arena_used = need;
+  void* result = block->data + block->used;
+  block->used += nbytes;
   return result;
 }
 
