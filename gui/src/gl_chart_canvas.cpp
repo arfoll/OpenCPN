@@ -1172,9 +1172,11 @@ void glChartCanvas::SetupOpenGL() {
   // m_b_DisableFBO = true;
 #endif
 
+#ifdef __WXOSX__
   // Accelerated pan is not used for MacOS Retina display
   // So there is no advantage to using FBO
   if (m_displayScale > 1) m_b_DisableFBO = true;
+#endif
 
   //      Maybe build FBO(s)
   BuildFBO();
@@ -4140,12 +4142,12 @@ void glChartCanvas::Render() {
           (VPoint.m_projection_type == PROJECTION_MERCATOR ||
            VPoint.m_projection_type == PROJECTION_EQUIRECTANGULAR) &&
           m_cache_vp.pix_height == VPoint.pix_height) {
+        // VPoint.pix_width/pix_height are already in physical pixels on HiDPI
+        // canvases, so GetDoublePixFromLL returns physical pixel coordinates.
         wxPoint2DDouble c_old =
-            VPoint.GetDoublePixFromLL(VPoint.clat, VPoint.clon) *
-            m_displayScale;
+            VPoint.GetDoublePixFromLL(VPoint.clat, VPoint.clon);
         wxPoint2DDouble c_new =
-            m_cache_vp.GetDoublePixFromLL(VPoint.clat, VPoint.clon) *
-            m_displayScale;
+            m_cache_vp.GetDoublePixFromLL(VPoint.clat, VPoint.clon);
 
         dy = wxRound(c_new.m_y - c_old.m_y);
         dx = wxRound(c_new.m_x - c_old.m_x);
@@ -4174,9 +4176,11 @@ void glChartCanvas::Render() {
         // b_whole_pixel, dx, dy);
       }
 
+#ifdef __WXOSX__
       //  FBO swapping has trouble with Retina display on MacOS Monterey.
       //  So, disable accelerated pan ops on this case.
       if (m_displayScale > 1) accelerated_pan = false;
+#endif
 
       // FIXME (dave) There are some display artifact troubles using accPan on
       // rotation.
@@ -4189,7 +4193,7 @@ void glChartCanvas::Render() {
        // enable rendering to texture in framebuffer object
       glBindFramebuffer(GL_FRAMEBUFFER, m_fb0);
 
-      if (VPoint.chart_scale < 5000) b_full = true;
+      if (VPoint.chart_scale < 1000) b_full = true;
 
       if (VPoint.chart_scale > 5e7) b_full = true;
 
