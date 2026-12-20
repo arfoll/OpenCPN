@@ -54,11 +54,13 @@ if( NOT QT_ANDROID)
           message(STATUS "mipmap SSSE3 support enabled")
           set_source_files_properties(
               src/mipmap_ssse3.c PROPERTIES COMPILE_FLAGS "-mssse3")
+          target_compile_definitions(MIPMAP PRIVATE OCPN_MIPMAP_HAVE_SSSE3)
       endif ()
       if (HAVE_MAVX2)
           message(STATUS "mipmap AVX2 support enabled")
           set_source_files_properties(
               src/mipmap_avx2.c PROPERTIES COMPILE_FLAGS "-mavx2")
+          target_compile_definitions(MIPMAP PRIVATE OCPN_MIPMAP_HAVE_AVX2)
       endif ()
       if (HAVE_MFPU_NEON)
           message(STATUS "mipmap NEON support enabled")

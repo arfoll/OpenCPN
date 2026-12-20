@@ -143,13 +143,13 @@ void MipMap_ResolveRoutines()
         if(info[3] & bit_SSE2)
             MipMap_32 = MipMap_32_sse2;
 #endif
-#if defined(__SSSE3__)
+#if defined(__SSSE3__) || defined(OCPN_MIPMAP_HAVE_SSSE3)
         if(info[2] & bit_SSSE3)
             MipMap_24 = MipMap_24_ssse3;
 #endif
     }
 
-#if defined(__AVX2__) || (defined(__MSVC__) &&  (_MSC_VER >= 1700))
+#if defined(__AVX2__) || defined(OCPN_MIPMAP_HAVE_AVX2) || (defined(__MSVC__) &&  (_MSC_VER >= 1700))
     if (nIds >= 0x00000007) {
         cpuid(info,0x00000007);
 

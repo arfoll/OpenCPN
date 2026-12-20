@@ -63,8 +63,8 @@ void MipMap_32_sse2( int width, int height, unsigned char *source, unsigned char
 #if 1
             // shuffle (somehow this is slightly faster than unpack in some cases why?)
             __m128 *b0 = (__m128*)&a0, *b1 = (__m128*)&a1, *b2 = (__m128*)&a2, *b3 = (__m128*)&a3;
-            *b2 = _mm_shuffle_ps(*b1, *b0, _MM_SHUFFLE(3, 1, 3, 1));
-            *b3 = _mm_shuffle_ps(*b1, *b0, _MM_SHUFFLE(2, 0, 2, 0));
+            *b2 = _mm_shuffle_ps(*b0, *b1, _MM_SHUFFLE(3, 1, 3, 1));
+            *b3 = _mm_shuffle_ps(*b0, *b1, _MM_SHUFFLE(2, 0, 2, 0));
 #else
             a2 = _mm_unpacklo_epi64(a0, a1);
             a3 = _mm_unpackhi_epi64(a0, a1);

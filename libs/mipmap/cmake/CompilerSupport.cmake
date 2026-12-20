@@ -15,6 +15,11 @@ endif()
 #set(CMAKE_REQUIRED_FLAGS "-march=native")
 
 include(CheckCSourceCompiles)
+
+set(_mipmap_saved_req_flags "${CMAKE_REQUIRED_FLAGS}")
+if (NOT MSVC)
+  set(CMAKE_REQUIRED_FLAGS "${_mipmap_saved_req_flags} -msse2")
+endif ()
 check_c_source_compiles(
         "#include <emmintrin.h>
         int main(void) {
@@ -25,6 +30,9 @@ check_c_source_compiles(
         HAVE_MSSE2
 )
 
+if (NOT MSVC)
+  set(CMAKE_REQUIRED_FLAGS "${_mipmap_saved_req_flags} -mssse3")
+endif ()
 check_c_source_compiles(
          "#include <tmmintrin.h>
          int main(void) {
@@ -38,6 +46,9 @@ check_c_source_compiles(
          HAVE_MSSSE3
 )
 
+if (NOT MSVC)
+  set(CMAKE_REQUIRED_FLAGS "${_mipmap_saved_req_flags} -mavx2")
+endif ()
 check_c_source_compiles(
         "#include <immintrin.h>
         int main(void) {
@@ -49,3 +60,4 @@ check_c_source_compiles(
         }"
         HAVE_MAVX2
 )
+set(CMAKE_REQUIRED_FLAGS "${_mipmap_saved_req_flags}")
