@@ -83,6 +83,12 @@ public:
   void DrawDC(ocpnDC &dc, double displayScale);
   wxRect GetRect() { return wxRect(m_screenPos, m_size); }
 
+  /** Collapse the HUD to a compact form (drops the scale chip). */
+  void SetCompact(bool compact);
+  bool IsCompact() const { return m_compact; }
+  int GetPreferredWidth(bool compact) const;
+  int GetMargin() const;
+
   bool MouseEvent(wxMouseEvent &event);
   void PushCanvasOptions();
 
@@ -92,6 +98,7 @@ public:
 private:
   void Init();
   void CreateControls();
+  void LayoutControls();
   void PullCanvasOptions();
   void HandleMenuClick();
   wxBitmap &CreateBitmap(double displayScale);
@@ -99,6 +106,11 @@ private:
   wxColor &GetBackgroundColor() { return m_backcolor; }
   void CaptureCanvasOptionsBitmap();
   void CaptureCanvasOptionsBitmapChain(wxTimerEvent &event);
+  void UpdateHover(int control);
+  int ControlAt(int x, int y) const;
+  void SetPressed(int control);
+  int LayoutHorizontal(bool compact, int xoff, int yoff, int gap, int groupGap);
+  int LayoutVertical(int xoff, int yoff, int gap);
 
   ChartCanvas *m_parentCanvas;
   int m_orientation;
@@ -137,11 +149,22 @@ private:
   ColorScheme m_cs;
   bool m_CanvasENCAvail;
   bool m_bEffects;
+  bool m_compact;
+  bool m_canvasOptionsBottomSheet;
 
   uint32_t m_texture;
   int m_end_margin;
+  int m_padding;
+  int m_buttonGap;
+  int m_groupGap;
+  int m_panelRadius;
+  int m_margin;
   wxBitmap m_bitmap;
+  double m_bitmapScale;
+  bool m_textureDirty;
   int m_scale;
+  int m_hoverControl;
+  int m_pressedControl;
 };
 
 #endif

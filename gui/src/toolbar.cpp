@@ -21,8 +21,11 @@
  * Implement toolbar.h -- OpenCPN Toolbar
  */
 
+#include <cmath>
+#include <memory>
 #include <vector>
 
+#include <wx/graphics.h>
 #include <wx/wxprec.h>
 #ifndef WX_PRECOMP
 #include <wx/wx.h>
@@ -49,6 +52,7 @@
 #include "s52plib.h"
 #include "styles.h"
 #include "top_frame.h"
+#include "ui_theme.h"
 #include "user_colors.h"
 
 #ifdef __ANDROID__
@@ -178,7 +182,9 @@ ocpnFloatingToolbarDialog::ocpnFloatingToolbarDialog(wxWindow *parent,
   m_auxOffsetY = 0;
 
   m_ptoolbar = CreateNewToolbar();
-  if (m_ptoolbar) m_ptoolbar->SetBackgroundColour(GetGlobalColor("GREY3"));
+  if (m_ptoolbar)
+    m_ptoolbar->SetBackgroundColour(
+        ui_theme::GetHudPalette(user_colors::GetColorScheme()).background);
   m_cs = (ColorScheme)-1;
 
   m_style = g_StyleManager->GetCurrentStyle();
@@ -196,6 +202,7 @@ ocpnFloatingToolbarDialog::ocpnFloatingToolbarDialog(wxWindow *parent,
   m_block = false;
 
   m_texture = 0;
+  m_textureScale = 1.0;
 
   m_marginsInvisible = m_style->marginsInvisible;
 
@@ -358,12 +365,15 @@ void ocpnFloatingToolbarDialog::EnableTool(int toolid, bool enable) {
 
 void ocpnFloatingToolbarDialog::SetColorScheme(ColorScheme cs) {
   m_cs = cs;
-  wxColour back_color = GetGlobalColor(m_backcolorString);
+  const ui_theme::HudPalette pal = ui_theme::GetHudPalette(cs);
 
   if (m_ptoolbar) {
-    m_ptoolbar->SetToggledBackgroundColour(GetGlobalColor("GREY1"));
+    m_ptoolbar->SetBackgroundColour(pal.background);
+    m_ptoolbar->SetToggledBackgroundColour(pal.elevated);
     m_ptoolbar->SetColorScheme(cs);
+    m_ptoolbar->InvalidateBitmaps();
   }
+  m_toolbar_image.Destroy();
 }
 
 wxSize ocpnFloatingToolbarDialog::GetToolSize() {
@@ -509,7 +519,7 @@ bool ocpnFloatingToolbarDialog::MouseEvent(wxMouseEvent &event) {
   if (g_disable_main_toolbar) return false;
   if (m_ptoolbar) {
     bool bproc = m_ptoolbar->OnMouseEvent(event, m_position);
-    if (bproc) m_ptoolbar->CreateBitmap();
+    if (bproc) m_ptoolbar->CreateBitmap(m_textureScale);
     return bproc;
   } else
     return false;
@@ -545,7 +555,7 @@ void ocpnFloatingToolbarDialog::SetToolShortHelp(int id, const wxString &help) {
 void ocpnFloatingToolbarDialog::Realize() {
   if (m_ptoolbar) {
     m_ptoolbar->Realize();
-    m_ptoolbar->CreateBitmap();
+    m_ptoolbar->CreateBitmap(m_textureScale);
     m_toolbar_image.Destroy();
   }
 }
@@ -565,78 +575,83 @@ void ocpnFloatingToolbarDialog::DrawGL(ocpnDC &gldc, double displayScale) {
 
 #ifdef ocpnUSE_GL
   if (!m_ptoolbar) return;
-
-  wxColour backColor = GetGlobalColor("GREY3");
-  gldc.SetBrush(wxBrush(backColor));
-  gldc.SetPen(wxPen(backColor));
-
-  wxRect r = GetToolbarRect();
-  int m_end_margin = wxMin(GetToolSize().x, GetToolSize().y) / 8;
-
-  if (m_orient == wxHORIZONTAL)
-    gldc.DrawRoundedRectangle(
-        (r.x - m_end_margin / 2) * displayScale, (r.y - 1) * displayScale,
-        (r.width + m_end_margin) * displayScale, (r.height + 2) * displayScale,
-        (m_end_margin * 1) * displayScale);
-  else
-    gldc.DrawRoundedRectangle(
-        (r.x - 1) * displayScale, (r.y - m_end_margin / 2) * displayScale,
-        (r.width + 2) * displayScale, (r.height + m_end_margin) * displayScale,
-        (m_end_margin * 1.5) * displayScale);
-
-  int width = GetToolbarSize().x;
-  int height = GetToolbarSize().y;
+  if (displayScale < 0.5) displayScale = 1.0;
 
   m_ptoolbar->CreateBitmap(displayScale);
+  wxBitmap &bm = m_ptoolbar->GetBitmap();
+  if (!bm.IsOk()) return;
+  const int width = bm.GetWidth();
+  const int height = bm.GetHeight();
 
-  // Make a GL texture
+  // Make/reuse the GL texture.
   if (!m_texture) {
     glGenTextures(1, &m_texture);
-
     glBindTexture(g_texture_rectangle_format, m_texture);
     glTexParameterf(g_texture_rectangle_format, GL_TEXTURE_MIN_FILTER,
-                    GL_NEAREST);
+                    GL_LINEAR);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MAG_FILTER,
-                    GL_NEAREST);
+                    GL_LINEAR);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_S,
                     GL_CLAMP_TO_EDGE);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_T,
                     GL_CLAMP_TO_EDGE);
+    m_toolbar_image.Destroy();
   } else {
     glBindTexture(g_texture_rectangle_format, m_texture);
   }
 
-  if (!m_toolbar_image.IsOk()) {
-    // fill texture data
-    m_toolbar_image = m_ptoolbar->GetBitmap().ConvertToImage();
-
-    unsigned char *d = m_toolbar_image.GetData();
-    unsigned char *e = new unsigned char[4 * width * height];
-    for (int y = 0; y < height; y++)
-      for (int x = 0; x < width; x++) {
-        int i = y * width + x;
-        memcpy(e + 4 * i, d + 3 * i, 3);
-        e[4 * i + 3] = 255;  // d[3*i + 2] == 255 ? 0:255; //255 - d[3 * i + 2];
+  const bool need_upload =
+      !m_toolbar_image.IsOk() || m_toolbar_image.GetWidth() != width ||
+      m_toolbar_image.GetHeight() != height ||
+      fabs(m_textureScale - displayScale) > 0.01;
+  if (need_upload) {
+    m_toolbar_image = bm.ConvertToImage();
+    if (m_toolbar_image.IsOk()) {
+      unsigned char *d = m_toolbar_image.GetData();
+      if (d) {
+        const ui_theme::HudPalette pal = ui_theme::GetHudPalette(m_cs);
+        unsigned char *e = new unsigned char[4 * width * height];
+        const double radius =
+            wxMin(ui_theme::kRadiusMd * displayScale,
+                  wxMin(width, height) * 0.35);
+        for (int y = 0; y < height; y++) {
+          for (int x = 0; x < width; x++) {
+            int i = y * width + x;
+            memcpy(e + 4 * i, d + 3 * i, 3);
+            const double sx = x + 0.5;
+            const double sy = y + 0.5;
+            const double qx = wxMax(radius, wxMin(width - radius, sx));
+            const double qy = wxMax(radius, wxMin(height - radius, sy));
+            const double dist = hypot(sx - qx, sy - qy);
+            double coverage = 1.0;
+            if (dist > radius)
+              coverage = wxMax(0.0, (radius + 0.75 - dist) / 0.75);
+            e[4 * i + 3] = static_cast<unsigned char>(
+                wxMin(255.0, coverage * pal.opacity + 0.5));
+          }
+        }
+        glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, width, height, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, e);
+        delete[] e;
+        glDisable(g_texture_rectangle_format);
+        glDisable(GL_BLEND);
+        m_textureScale = displayScale;
       }
-    glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, width, height, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, e);
-    delete[] e;
-    glDisable(g_texture_rectangle_format);
-    glDisable(GL_BLEND);
+    }
   }
 
-  // Render the texture
   if (m_texture) {
     glEnable(g_texture_rectangle_format);
     glBindTexture(g_texture_rectangle_format, m_texture);
     glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    int x0 = GetToolbarPosition().x, x1 = x0 + width;
-    int y0 = GetToolbarPosition().y - 0, y1 = y0 + height;
-    x0 *= displayScale;
-    x1 *= displayScale;
-    y0 *= displayScale;
-    y1 *= displayScale;
+    const float x0 =
+        static_cast<float>(GetToolbarPosition().x * displayScale);
+    const float y0 =
+        static_cast<float>(GetToolbarPosition().y * displayScale);
+    const float x1 = x0 + static_cast<float>(width);
+    const float y1 = y0 + static_cast<float>(height);
 
     float tx, ty;
     if (GL_TEXTURE_RECTANGLE_ARB == g_texture_rectangle_format)
@@ -644,28 +659,8 @@ void ocpnFloatingToolbarDialog::DrawGL(ocpnDC &gldc, double displayScale) {
     else
       tx = ty = 1;
 
-    float coords[8];
-    float uv[8];
-
-    // normal uv
-    uv[0] = 0;
-    uv[1] = 0;
-    uv[2] = tx;
-    uv[3] = 0;
-    uv[4] = tx;
-    uv[5] = ty;
-    uv[6] = 0;
-    uv[7] = ty;
-
-    // pixels
-    coords[0] = x0;
-    coords[1] = y0;
-    coords[2] = x1;
-    coords[3] = y0;
-    coords[4] = x1;
-    coords[5] = y1;
-    coords[6] = x0;
-    coords[7] = y1;
+    float coords[8] = {x0, y0, x1, y0, x1, y1, x0, y1};
+    float uv[8] = {0, 0, tx, 0, tx, ty, 0, ty};
 
     m_callbacks.render_gl_textures(gldc, coords, uv);
     glDisable(g_texture_rectangle_format);
@@ -857,6 +852,7 @@ void ocpnToolBarSimple::Init() {
   EnableTooltips();
 #endif
   m_tbenableRolloverBitmaps = false;
+  m_bitmapScale = 1.0;
 }
 
 wxToolBarToolBase *ocpnToolBarSimple::DoAddTool(
@@ -1183,35 +1179,72 @@ bool ocpnToolBarSimple::Realize() {
 }
 
 wxBitmap &ocpnToolBarSimple::CreateBitmap(double display_scale) {
-  if (m_bitmap.IsOk()) return m_bitmap;
+  if (display_scale < 0.5) display_scale = 1.0;
+  if (m_bitmap.IsOk() && fabs(m_bitmapScale - display_scale) < 0.01)
+    return m_bitmap;
 
-  // Make the bitmap
-  int width = m_maxWidth;
-  int height = m_maxHeight;
+  // Make the bitmap at physical device resolution for crisp HiDPI output.
+  const int width =
+      wxMax(1, static_cast<int>(m_maxWidth * display_scale + 0.5));
+  const int height =
+      wxMax(1, static_cast<int>(m_maxHeight * display_scale + 0.5));
 
   wxMemoryDC mdc;
-  wxBitmap bm(width, height);
+  wxBitmap bm(width, height, 32);
   mdc.SelectObject(bm);
   mdc.SetBackground(wxBrush(GetBackgroundColour()));
   mdc.Clear();
 
-  //  In a loop, draw the tools
+#if wxUSE_GRAPHICS_CONTEXT
+  {
+    std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(mdc));
+    if (gc) {
+      gc->Scale(display_scale, display_scale);
+      gc->SetInterpolationQuality(wxINTERPOLATION_BEST);
+
+      for (wxToolBarToolsList::compatibility_iterator node = m_tools.GetFirst();
+           node; node = node->GetNext()) {
+        wxToolBarToolBase *tool = node->GetData();
+        ocpnToolBarTool *tools = (ocpnToolBarTool *)tool;
+        CreateToolBitmap(tool);
+
+        if (tools->m_activeBitmap.IsOk()) {
+          gc->DrawBitmap(tools->m_activeBitmap, tools->m_x, tools->m_y,
+                         tools->m_activeBitmap.GetWidth(),
+                         tools->m_activeBitmap.GetHeight());
+        }
+      }
+      gc->Flush();
+    } else {
+      for (wxToolBarToolsList::compatibility_iterator node = m_tools.GetFirst();
+           node; node = node->GetNext()) {
+        wxToolBarToolBase *tool = node->GetData();
+        ocpnToolBarTool *tools = (ocpnToolBarTool *)tool;
+        CreateToolBitmap(tool);
+        if (tools->m_activeBitmap.IsOk()) {
+          mdc.DrawBitmap(tools->m_activeBitmap, tools->m_x, tools->m_y, false);
+        }
+      }
+    }
+  }
+#else
+  mdc.SetUserScale(display_scale, display_scale);
   for (wxToolBarToolsList::compatibility_iterator node = m_tools.GetFirst();
        node; node = node->GetNext()) {
     wxToolBarToolBase *tool = node->GetData();
     ocpnToolBarTool *tools = (ocpnToolBarTool *)tool;
-    wxRect toolRect = tools->trect;
     CreateToolBitmap(tool);
-
     if (tools->m_activeBitmap.IsOk()) {
       mdc.DrawBitmap(tools->m_activeBitmap, tools->m_x, tools->m_y, false);
     }
-    int yyp = 5;
   }
+  mdc.SetUserScale(1.0, 1.0);
+#endif
 
   mdc.SelectObject(wxNullBitmap);
 
   m_bitmap = bm;
+  m_bitmapScale = display_scale;
   return m_bitmap;
 }
 

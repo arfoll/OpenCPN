@@ -21,6 +21,8 @@
  * Implement canvas_options.h -- Canvas options Window/Dialog
  */
 
+#include <functional>
+
 #include <wx/wxprec.h>
 
 #ifndef WX_PRECOMP
@@ -35,8 +37,11 @@
 #include "chcanv.h"
 #include "canvas_options.h"
 #include "gui_lib.h"
+#include "mui_bar.h"
 #include "s52plib.h"
 #include "chartclassdescriptor.h"
+#include "ui_theme.h"
+#include "user_colors.h"
 
 #ifdef __ANDROID__
 #include "androidUTIL.h"
@@ -65,11 +70,13 @@ CanvasOptions::CanvasOptions(wxWindow* parent)
 
 {
   m_ENCAvail = true;
+  m_closeButton = nullptr;
+  m_titleText = nullptr;
 
   wxFont* qFont = GetOCPNScaledFont(_("Dialog"));
   SetFont(*qFont);
 
-  long mstyle = wxNO_BORDER | wxFRAME_NO_TASKBAR;
+  long mstyle = wxNO_BORDER | wxFRAME_NO_TASKBAR | wxFRAME_FLOAT_ON_PARENT;
 #ifdef __WXOSX__
   mstyle |= wxSTAY_ON_TOP;
 #endif
@@ -77,18 +84,55 @@ CanvasOptions::CanvasOptions(wxWindow* parent)
   wxDialog::Create(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                    mstyle);
 
+  const ui_theme::SheetPalette pal =
+      ui_theme::GetSheetPalette(user_colors::GetColorScheme());
+  SetBackgroundColour(pal.background);
+  SetForegroundColour(pal.text);
+
   wxBoxSizer* topsizer = new wxBoxSizer(wxVERTICAL);
   SetSizer(topsizer);
 
+  //  Sheet header: title, Done action and a thin divider.
+  wxPanel* headerPanel = new wxPanel(this, wxID_ANY);
+  headerPanel->SetBackgroundColour(pal.background);
+  wxBoxSizer* headerSizer = new wxBoxSizer(wxHORIZONTAL);
+  wxFont headerFont = ui_theme::MakeUIFont(*qFont, 1.12, true);
+  m_titleText = new wxStaticText(headerPanel, wxID_ANY,
+                                 _("Chart Panel Options"));
+  m_titleText->SetFont(headerFont);
+  m_titleText->SetForegroundColour(pal.text);
+  headerSizer->Add(m_titleText, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP |
+                                      wxBOTTOM,
+                   ui_theme::kSpaceMd);
+  m_closeButton = new wxButton(headerPanel, wxID_ANY, _("Done"),
+                               wxDefaultPosition, wxDefaultSize,
+                               wxBU_EXACTFIT | wxBORDER_NONE);
+  m_closeButton->SetBackgroundColour(pal.background);
+  m_closeButton->SetForegroundColour(pal.accent);
+  m_closeButton->SetFont(ui_theme::MakeUIFont(*qFont, 1.0, true));
+  m_closeButton->Bind(wxEVT_BUTTON, &CanvasOptions::OnCloseButton, this);
+  headerSizer->Add(m_closeButton, 0,
+                   wxALIGN_CENTER_VERTICAL | wxRIGHT | wxTOP | wxBOTTOM,
+                   ui_theme::kSpaceSm);
+  headerPanel->SetSizer(headerSizer);
+  topsizer->Add(headerPanel, 0, wxEXPAND);
+
+  wxPanel* divider = new wxPanel(this, wxID_ANY, wxDefaultPosition,
+                                 wxSize(-1, 1));
+  divider->SetBackgroundColour(pal.divider);
+  topsizer->Add(divider, 0, wxEXPAND | wxLEFT | wxRIGHT, ui_theme::kSpaceMd);
+
   m_sWindow = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition,
-                                   wxDefaultSize, wxVSCROLL | wxSUNKEN_BORDER);
-  topsizer->Add(m_sWindow, 1, wxEXPAND);
+                                   wxDefaultSize, wxVSCROLL);
+  m_sWindow->SetBackgroundColour(pal.background);
+  m_sWindow->SetForegroundColour(pal.text);
+  topsizer->Add(m_sWindow, 1, wxEXPAND | wxALL, ui_theme::kSpaceSm);
 
-  m_sWindow->SetScrollRate(0, 5);
+  m_sWindow->SetScrollRate(0, 8);
 
-  int border_size = 4;
-  int group_item_spacing = 0;
-  int interGroupSpace = border_size * 2;
+  int border_size = ui_theme::kSpaceSm;
+  int group_item_spacing = 2;
+  int interGroupSpace = ui_theme::kSpaceXs;
 
   wxSizerFlags verticalInputFlags = wxSizerFlags(0)
                                         .Align(wxALIGN_LEFT)
@@ -101,15 +145,6 @@ CanvasOptions::CanvasOptions(wxWindow* parent)
 
   wxBoxSizer* generalSizer = new wxBoxSizer(wxVERTICAL);
   pDisplayPanel->SetSizer(generalSizer);
-
-  //  Options Label
-  wxStaticText* optionsLabelBox =
-      new wxStaticText(pDisplayPanel, wxID_ANY, _("Chart Panel Options"));
-  generalSizer->Add(optionsLabelBox, 0, wxALL | wxEXPAND, border_size);
-  wxStaticLine* m_staticLine121 =
-      new wxStaticLine(pDisplayPanel, wxID_ANY, wxDefaultPosition,
-                       wxDefaultSize, wxLI_HORIZONTAL);
-  generalSizer->Add(m_staticLine121, 0, wxALL | wxEXPAND, border_size);
 
   // spacer
   generalSizer->Add(0, interGroupSpace);
@@ -332,6 +367,32 @@ CanvasOptions::CanvasOptions(wxWindow* parent)
   GetHandle()->setStyleSheet(getAdjustedDialogStyleSheet());
 #endif
 
+  //  Apply the sheet palette consistently to section boxes and controls.
+  std::function<void(wxWindow*)> styleTree = [&](wxWindow* win) {
+    for (wxWindow* child : win->GetChildren()) {
+      if (auto* panel = dynamic_cast<wxPanel*>(child)) {
+        if (panel != headerPanel && panel != divider) {
+          panel->SetBackgroundColour(pal.background);
+          panel->SetForegroundColour(pal.text);
+        }
+      } else if (auto* sb = dynamic_cast<wxStaticBox*>(child)) {
+        sb->SetBackgroundColour(pal.background);
+        sb->SetForegroundColour(pal.textMuted);
+        sb->SetFont(ui_theme::MakeUIFont(*qFont, 1.0, true));
+      } else if (auto* line = dynamic_cast<wxStaticLine*>(child)) {
+        line->SetForegroundColour(pal.divider);
+      } else if (auto* choice = dynamic_cast<wxChoice*>(child)) {
+        choice->SetBackgroundColour(pal.input);
+        choice->SetForegroundColour(pal.text);
+      } else if (auto* rb = dynamic_cast<wxRadioButton*>(child)) {
+        rb->SetForegroundColour(pal.text);
+      } else if (auto* cb = dynamic_cast<wxCheckBox*>(child)) {
+        cb->SetForegroundColour(pal.text);
+      }
+      styleTree(child);
+    }
+  };
+  styleTree(m_sWindow);
   RefreshControlValues();
 
   SetAutoLayout(true);
@@ -344,6 +405,14 @@ void CanvasOptions::OnEraseBackground(wxEraseEvent& event) {}
 void CanvasOptions::OnClose(wxCloseEvent& event) {
   //     SetReturnCode(wxID_CANCEL);
   //     EndModal( wxID_CANCEL );
+}
+
+void CanvasOptions::OnCloseButton(wxCommandEvent& event) {
+  auto parentCanvas = dynamic_cast<ChartCanvas*>(m_parent);
+  if (parentCanvas && parentCanvas->GetMUIBar())
+    parentCanvas->GetMUIBar()->PushCanvasOptions();
+  else
+    Hide();
 }
 
 void CanvasOptions::OnOptionChange(wxCommandEvent& event) {

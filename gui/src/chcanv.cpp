@@ -1252,9 +1252,7 @@ void ChartCanvas::ConfigureChartBar() {
   m_Piano->SetVizIcon(new wxBitmap(style->GetIcon("viz")));
   m_Piano->SetInVizIcon(new wxBitmap(style->GetIcon("redX")));
 
-  if (GetQuiltMode()) {
-    m_Piano->SetRoundedRectangles(true);
-  }
+  m_Piano->SetRoundedRectangles(g_useMUI || GetQuiltMode());
   m_Piano->SetTMercIcon(new wxBitmap(style->GetIcon("tmercprj")));
   m_Piano->SetPolyIcon(new wxBitmap(style->GetIcon("polyprj")));
   m_Piano->SetSkewIcon(new wxBitmap(style->GetIcon("skewprj")));
@@ -2121,7 +2119,7 @@ void ChartCanvas::SetupCanvasQuiltMode() {
     m_Piano->SetTMercIcon(new wxBitmap(style->GetIcon("tmercprj")));
     m_Piano->SetSkewIcon(new wxBitmap(style->GetIcon("skewprj")));
 
-    m_Piano->SetRoundedRectangles(false);
+    m_Piano->SetRoundedRectangles(g_useMUI);
     // TODO  Make this a member g_sticky_projection = GetVP().m_projection_type;
   }
 
@@ -3471,39 +3469,50 @@ double easeOutCubic(double t) {
 
 void ChartCanvas::StartChartDragInertia() {
   m_bChartDragging = false;
+  m_chart_drag_inertia_timer.Stop();
+  m_chart_drag_inertia_active = false;
 
-  // Set some parameters
-  m_chart_drag_inertia_time = 750;  // msec
-  m_chart_drag_inertia_start_time = wxGetLocalTimeMillis();
-  m_last_elapsed = 0;
+  //  Velocity estimate over the last ~120 ms of motion.  Ignore stale
+  //  samples so pausing before lifting a finger does not fling the chart.
+  const size_t length = m_drag_vec_t.size();
+  if (length == 0) return;
+  if (m_drag_vec_t.back() > 0.09) return;  // finger paused before release
 
-  // Calculate ending drag velocity
-  size_t n_vel = 10;
-  n_vel = wxMin(n_vel, m_drag_vec_t.size());
-  int xacc = 0;
-  int yacc = 0;
-  double tacc = 0;
-  size_t length = m_drag_vec_t.size();
-  for (size_t i = 0; i < n_vel; i++) {
-    xacc += m_drag_vec_x.at(length - 1 - i);
-    yacc += m_drag_vec_y.at(length - 1 - i);
-    tacc += m_drag_vec_t.at(length - 1 - i);
+  double xacc = 0.0, yacc = 0.0, tacc = 0.0;
+  const size_t n_samples = wxMin<size_t>(length, 12);
+  for (size_t i = 0; i < n_samples; i++) {
+    const size_t idx = length - 1 - i;
+    const double dt = m_drag_vec_t[idx];
+    if (dt <= 0.0 || dt > 0.12) continue;
+    xacc += m_drag_vec_x[idx];
+    yacc += m_drag_vec_y[idx];
+    tacc += dt;
+    if (tacc >= 0.12) break;
   }
-
-  if (tacc == 0) return;
+  if (tacc < 0.002) return;
 
   double drag_velocity_x = xacc / tacc;
   double drag_velocity_y = yacc / tacc;
-  // printf("drag total  %d  %d  %g %g %g\n", xacc, yacc, tacc, drag_velocity_x,
-  // drag_velocity_y);
 
   // Abort inertia drag if velocity is very slow, preventing jitters on sloppy
-  // touch tap.
-  if ((fabs(drag_velocity_x) < 200) && (fabs(drag_velocity_y) < 200)) return;
+  // touch taps.
+  if ((fabs(drag_velocity_x) < 180) && (fabs(drag_velocity_y) < 180)) return;
 
+  //  Cap unreasonable flick velocities (e.g. noisy touch drivers).
+  const double max_velocity = 3200.0;
+  const double speed = hypot(drag_velocity_x, drag_velocity_y);
+  if (speed > max_velocity) {
+    drag_velocity_x *= max_velocity / speed;
+    drag_velocity_y *= max_velocity / speed;
+  }
+
+  m_chart_drag_inertia_time = 1000;  // max tail in msec
+  m_chart_drag_inertia_start_time = wxGetLocalTimeMillis();
+  m_last_elapsed = 0;
   m_chart_drag_velocity_x = drag_velocity_x;
   m_chart_drag_velocity_y = drag_velocity_y;
-
+  m_inertia_remainder_x = 0.0;
+  m_inertia_remainder_y = 0.0;
   m_chart_drag_inertia_active = true;
   // First callback as fast as possible.
   m_chart_drag_inertia_timer.Start(1, wxTIMER_ONE_SHOT);
@@ -3511,30 +3520,36 @@ void ChartCanvas::StartChartDragInertia() {
 
 void ChartCanvas::OnChartDragInertiaTimer(wxTimerEvent &event) {
   if (!m_chart_drag_inertia_active) return;
-  // Calculate time fraction from 0..1
+  // Exponential velocity decay gives smooth, predictable coasting.
   wxLongLong now = wxGetLocalTimeMillis();
   double elapsed = (now - m_chart_drag_inertia_start_time).ToDouble();
-  double t = elapsed / m_chart_drag_inertia_time.ToDouble();
+  const double max_time = m_chart_drag_inertia_time.ToDouble();
+  double t = elapsed / max_time;
   if (t > 1.0) t = 1.0;
-  double e = 1.0 - easeOutCubic(t);  // 0..1
 
-  double dx =
-      m_chart_drag_velocity_x * ((elapsed - m_last_elapsed) / 1000.) * e;
-  double dy =
-      m_chart_drag_velocity_y * ((elapsed - m_last_elapsed) / 1000.) * e;
-
+  double frame_dt = (elapsed - m_last_elapsed) / 1000.0;
+  if (frame_dt < 0.0) frame_dt = 0.0;
+  if (frame_dt > 0.06) frame_dt = 0.06;
   m_last_elapsed = elapsed;
 
-  // Ensure that target destination lies on whole-pixel boundary
-  // This allows the render engine to use a faster FBO copy method for drawing
-  double destination_x = (GetCanvasWidth() / 2) + wxRound(dx);
-  double destination_y = (GetCanvasHeight() / 2) + wxRound(dy);
+  const double tau_ms = 300.0;
+  const double decay = exp(-elapsed / tau_ms);
+  m_inertia_remainder_x += m_chart_drag_velocity_x * frame_dt * decay;
+  m_inertia_remainder_y += m_chart_drag_velocity_y * frame_dt * decay;
+
+  const int step_x = wxRound(m_inertia_remainder_x);
+  const int step_y = wxRound(m_inertia_remainder_y);
+  m_inertia_remainder_x -= step_x;
+  m_inertia_remainder_y -= step_y;
+
+  double destination_x = (GetCanvasWidth() / 2) + step_x;
+  double destination_y = (GetCanvasHeight() / 2) + step_y;
   double inertia_lat, inertia_lon;
   GetCanvasPixPoint(destination_x, destination_y, inertia_lat, inertia_lon);
   double prev_clat = VPoint.clat;
   SetViewPoint(inertia_lat, inertia_lon);  // about 1 msec
   // Stop inertia if we hit a latitude clamp (viewport edge at limit)
-  if (fabs(VPoint.clat - prev_clat) < 1e-9 && fabs(dy) > 1) {
+  if (fabs(VPoint.clat - prev_clat) < 1e-9 && abs(step_y) > 0) {
     m_chart_drag_inertia_timer.Stop();
     m_chart_drag_inertia_active = false;
     DoCanvasUpdate();
@@ -3548,14 +3563,16 @@ void ChartCanvas::OnChartDragInertiaTimer(wxTimerEvent &event) {
     m_OSoffsetx = 0;
     m_OSoffsety = 0;
   } else {
-    m_OSoffsetx += dx;
-    m_OSoffsety -= dy;
+    m_OSoffsetx += step_x;
+    m_OSoffsety -= step_y;
   }
 
   Refresh(false);
 
+  const double remaining_speed =
+      hypot(m_chart_drag_velocity_x, m_chart_drag_velocity_y) * decay;
   // Stop condition
-  if ((t >= 1) || (fabs(dx) < 1) || (fabs(dy) < 1)) {
+  if ((t >= 1.0) || remaining_speed < 12.0) {
     m_chart_drag_inertia_timer.Stop();
 
     // Disable chart pan movement logic
@@ -3565,10 +3582,8 @@ void ChartCanvas::OnChartDragInertiaTimer(wxTimerEvent &event) {
     m_panx = m_pany = 0;
     m_chart_drag_inertia_active = false;
     DoCanvasUpdate();
-
   } else {
-    int target_redraw_interval = 40;  // msec
-    m_chart_drag_inertia_timer.Start(target_redraw_interval, wxTIMER_ONE_SHOT);
+    m_chart_drag_inertia_timer.Start(16, wxTIMER_ONE_SHOT);
   }
 }
 
@@ -7248,25 +7263,35 @@ void ChartCanvas::CreateMUIBar() {
 void ChartCanvas::SetMUIBarPosition() {
   //  if MUIBar is active, size the bar
   if (m_muiBar) {
-    // We estimate the piano width based on the canvas width
-    int pianoWidth = GetClientSize().x * 0.6f;
-    // If the piano already exists, we can use its exact width
-    // if(m_Piano)
-    // pianoWidth = m_Piano->GetWidth();
+    const int avail = GetClientSize().x;
+    const int margin = m_muiBar->GetMargin();
 
-    if ((m_muiBar->GetOrientation() == wxHORIZONTAL)) {
-      if (m_muiBarHOSize.x > (GetClientSize().x - pianoWidth)) {
+    if (m_muiBar->GetOrientation() == wxHORIZONTAL) {
+      const int fullWidth = m_muiBar->GetPreferredWidth(false);
+      const int compactWidth = m_muiBar->GetPreferredWidth(true);
+      m_muiBarHOSize.x = fullWidth;
+      m_muiBarHOSize.y = m_muiBar->m_size.y;
+      if (avail < compactWidth + margin * 2) {
+        //  Extremely narrow canvas: fall back to a vertical HUD column.
         delete m_muiBar;
         m_muiBar = new MUIBar(this, wxVERTICAL, g_toolbar_scalefactor);
         m_muiBar->SetColorScheme(m_cs);
+      } else {
+        //  Collapse the scale chip before crowding the chart.
+        m_muiBar->SetCompact(avail < fullWidth + margin * 2 + 120);
       }
     }
 
-    if ((m_muiBar->GetOrientation() == wxVERTICAL)) {
-      if (m_muiBarHOSize.x < (GetClientSize().x - pianoWidth)) {
+    if (m_muiBar->GetOrientation() == wxVERTICAL) {
+      const int compactWidth = m_muiBar->GetPreferredWidth(true);
+      if (avail >= compactWidth + margin * 2) {
         delete m_muiBar;
         m_muiBar = new MUIBar(this, wxHORIZONTAL, g_toolbar_scalefactor);
         m_muiBar->SetColorScheme(m_cs);
+        const int fullWidth = m_muiBar->GetPreferredWidth(false);
+        m_muiBarHOSize.x = fullWidth;
+        m_muiBarHOSize.y = m_muiBar->m_size.y;
+        m_muiBar->SetCompact(avail < fullWidth + margin * 2 + 120);
       }
     }
 
@@ -10566,7 +10591,10 @@ bool ChartCanvas::MouseEventProcessCanvas(wxMouseEvent &event) {
       m_inertia_last_drag_y = y;
       m_last_drag_time = tnow;
 
-      if ((abs(last_drag.x - x) > 2) || (abs(last_drag.y - y) > 2)) {
+      const int drag_threshold =
+          wxMax(2, static_cast<int>(4 * m_displayScale));
+      if ((abs(last_drag.x - x) > drag_threshold) ||
+          (abs(last_drag.y - y) > drag_threshold)) {
         m_bChartDragging = true;
         StartTimedMovement();
         m_pan_drag.x += last_drag.x - x;
@@ -10601,6 +10629,12 @@ bool ChartCanvas::MouseEventProcessCanvas(wxMouseEvent &event) {
 }
 
 void ChartCanvas::MouseEvent(wxMouseEvent &event) {
+  if (m_chart_drag_inertia_active && event.LeftDown()) {
+    m_chart_drag_inertia_timer.Stop();
+    m_chart_drag_inertia_active = false;
+    m_pan_drag.x = m_pan_drag.y = 0;
+    m_panx = m_pany = 0;
+  }
   if (MouseEventOverlayWindows(event)) return;
 
   if (MouseEventSetup(event)) return;  // handled, no further action required

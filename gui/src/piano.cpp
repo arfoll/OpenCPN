@@ -42,6 +42,7 @@
 #include "ocpn_plugin.h"
 #include "piano.h"
 #include "styles.h"
+#include "ui_theme.h"
 
 #ifdef __ANDROID__
 #include "qdebug.h"
@@ -538,32 +539,23 @@ void Piano::DrawGLSL(int off) {
 }
 
 void Piano::SetColorScheme(ColorScheme cs) {
-  //    Recreate the local brushes
-
+  //    Recreate the local brushes using the modern chart-bar tokens.
+  const ui_theme::ChartBarPalette pal = ui_theme::GetChartBarPalette(cs);
   m_backBrush = wxBrush(GetGlobalColor("UIBDR"), wxBRUSHSTYLE_SOLID);
 
-  m_rBrush = wxBrush(GetGlobalColor("BLUE2"),
-                     wxBRUSHSTYLE_SOLID);  // Raster Chart unselected
-  m_srBrush =
-      wxBrush(GetGlobalColor("BLUE1"), wxBRUSHSTYLE_SOLID);  // and selected
+  m_rBrush = wxBrush(pal.raster, wxBRUSHSTYLE_SOLID);
+  m_srBrush = wxBrush(pal.rasterSelected, wxBRUSHSTYLE_SOLID);
 
-  m_vBrush = wxBrush(GetGlobalColor("GREEN2"),
-                     wxBRUSHSTYLE_SOLID);  // Vector Chart unselected
-  m_svBrush = wxBrush(GetGlobalColor("GREEN1"),
-                      wxBRUSHSTYLE_SOLID);  // and selected
+  m_vBrush = wxBrush(pal.vector, wxBRUSHSTYLE_SOLID);
+  m_svBrush = wxBrush(pal.vectorSelected, wxBRUSHSTYLE_SOLID);
 
-  m_utileBrush = wxBrush(GetGlobalColor("VIO01"),
-                         wxBRUSHSTYLE_SOLID);  // MBTiles Chart unselected
-  m_tileBrush =
-      wxBrush(GetGlobalColor("VIO02"), wxBRUSHSTYLE_SOLID);  // and selected
+  m_utileBrush = wxBrush(pal.tile, wxBRUSHSTYLE_SOLID);
+  m_tileBrush = wxBrush(pal.tileSelected, wxBRUSHSTYLE_SOLID);
 
-  m_cBrush = wxBrush(GetGlobalColor("YELO2"),
-                     wxBRUSHSTYLE_SOLID);  // CM93 Chart unselected
-  m_scBrush =
-      wxBrush(GetGlobalColor("YELO1"), wxBRUSHSTYLE_SOLID);  // and selected
+  m_cBrush = wxBrush(pal.cm93, wxBRUSHSTYLE_SOLID);
+  m_scBrush = wxBrush(pal.cm93Selected, wxBRUSHSTYLE_SOLID);
 
-  m_unavailableBrush = wxBrush(GetGlobalColor("UINFD"),
-                               wxBRUSHSTYLE_SOLID);  // and unavailable
+  m_unavailableBrush = wxBrush(pal.unavailable, wxBRUSHSTYLE_SOLID);
 
   m_tex_piano_height = 0;  // force texture to update
 }

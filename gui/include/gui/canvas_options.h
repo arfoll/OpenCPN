@@ -24,10 +24,12 @@
 #ifndef __canvasoption_H__
 #define __canvasoption_H__
 
+#include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/dialog.h>
 #include <wx/event.h>
 #include <wx/scrolwin.h>
+#include <wx/stattext.h>
 #include <wx/string.h>
 
 /**
@@ -127,12 +129,15 @@ public:
   void RefreshControlValues(void);
   void UpdateCanvasOptions(void);
   void OnEraseBackground(wxEraseEvent &event);
+  void OnCloseButton(wxCommandEvent &event);
   void SetENCAvailable(bool avail);
 
 private:
   int m_style;
   bool m_ENCAvail;
   wxScrolledWindow *m_sWindow;
+  wxButton *m_closeButton;
+  wxStaticText *m_titleText;
 
   wxCheckBox *pShowStatusBar, *pShowMenuBar, *pShowChartBar, *pShowCompassWin;
   wxCheckBox *pPrintShowIcon, *pCDOOutlines, *pSDepthUnits, *pSDisplayGrid;

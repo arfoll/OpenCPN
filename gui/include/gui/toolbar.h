@@ -373,6 +373,7 @@ protected:
   bool m_tbenableRolloverBitmaps;
 
   wxBitmap m_bitmap;
+  double m_bitmapScale;
 
 private:
   DECLARE_EVENT_TABLE()
@@ -551,6 +552,7 @@ private:
 
   unsigned int m_texture;
   wxImage m_toolbar_image;
+  double m_textureScale;
 };
 
 //---------------------------------------------------------------------------

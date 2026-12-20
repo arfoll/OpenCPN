@@ -27,6 +27,10 @@
 #include <wx/wx.h>
 #endif  // precompiled headers
 
+#include <cmath>
+#include <memory>
+
+#include <wx/graphics.h>
 #include <wx/statline.h>
 #include "ssfn.h"
 
@@ -46,6 +50,7 @@
 #include "pluginmanager.h"
 #include "styles.h"
 #include "tooltip.h"
+#include "ui_theme.h"
 
 #ifdef ocpnUSE_GL
 #include "gl_chart_canvas.h"
@@ -237,6 +242,7 @@ public:
   int GetState() { return mState; }
 
   void SetColorScheme(ColorScheme cs);
+  void SetRasterScale(double scale);
   void OnSize(wxSizeEvent& event);
   void OnLeftDown(wxMouseEvent& event);
   void OnLeftUp(wxMouseEvent& event);
@@ -260,8 +266,11 @@ private:
   wxBitmap m_bitmapState1;
   wxBitmap m_bitmapState2;
 
+  void ReloadBitmaps();
+
   int mState;
   float m_scaleFactor;
+  double m_rasterScale;
   wxSize m_styleToolSize;
   ColorScheme m_cs;
 };
@@ -305,6 +314,7 @@ MUIButton::~MUIButton() {}
 
 void MUIButton::Init() {
   mState = 0;
+  m_rasterScale = 1.0;
   m_cs = (ColorScheme)-1;  // GLOBAL_COLOR_SCHEME_RGB;
 }
 
@@ -319,46 +329,51 @@ void MUIButton::CreateControls() {
 }
 
 void MUIButton::SetColorScheme(ColorScheme cs) {
-#if 1
-  if (m_cs != cs) {
-    wxColour backColor = GetGlobalColor("GREY3");
-    // SetBackgroundColour(backColor);
-
-    ocpnStyle::Style* style = g_StyleManager->GetCurrentStyle();
-
-    wxBitmap bmp = LoadSVG(m_bitmapFileState0, m_size.x, m_size.y);
-    m_bitmapState0 = style->SetBitmapBrightness(bmp, cs);
-
-    bmp = LoadSVG(m_bitmapFileState1, m_size.x, m_size.y);
-    if (bmp.IsOk())
-      m_bitmapState1 = style->SetBitmapBrightness(bmp, cs);
-    else
-      m_bitmapState1 = m_bitmapState0;
-
-    bmp = LoadSVG(m_bitmapFileState2, m_size.x, m_size.y);
-    if (bmp.IsOk())
-      m_bitmapState2 = style->SetBitmapBrightness(bmp, cs);
-    else
-      m_bitmapState2 = m_bitmapState0;
-
-    switch (mState) {
-      case 0:
-      default:
-        m_bitmap = m_bitmapState0;
-        break;
-
-      case 1:
-        m_bitmap = m_bitmapState1;
-        break;
-
-      case 2:
-        m_bitmap = m_bitmapState2;
-        break;
-    }
-
+  if (m_cs != cs || !m_bitmapState0.IsOk()) {
     m_cs = cs;
+    ReloadBitmaps();
   }
-#endif
+}
+
+void MUIButton::SetRasterScale(double scale) {
+  if (scale < 0.5) scale = 1.0;
+  if (fabs(scale - m_rasterScale) < 0.01 && m_bitmapState0.IsOk()) return;
+  m_rasterScale = scale;
+  ReloadBitmaps();
+}
+
+void MUIButton::ReloadBitmaps() {
+  if (m_cs == (ColorScheme)-1) return;
+  ocpnStyle::Style* style = g_StyleManager->GetCurrentStyle();
+  const int w = wxMax(1, static_cast<int>(m_size.x * m_rasterScale + 0.5));
+  const int h = wxMax(1, static_cast<int>(m_size.y * m_rasterScale + 0.5));
+
+  wxBitmap bmp = LoadSVG(m_bitmapFileState0, w, h);
+  m_bitmapState0 = style->SetBitmapBrightness(bmp, m_cs);
+
+  bmp = LoadSVG(m_bitmapFileState1, w, h);
+  if (bmp.IsOk())
+    m_bitmapState1 = style->SetBitmapBrightness(bmp, m_cs);
+  else
+    m_bitmapState1 = m_bitmapState0;
+
+  bmp = LoadSVG(m_bitmapFileState2, w, h);
+  if (bmp.IsOk())
+    m_bitmapState2 = style->SetBitmapBrightness(bmp, m_cs);
+  else
+    m_bitmapState2 = m_bitmapState0;
+
+  switch (mState) {
+    case 1:
+      m_bitmap = m_bitmapState1;
+      break;
+    case 2:
+      m_bitmap = m_bitmapState2;
+      break;
+    default:
+      m_bitmap = m_bitmapState0;
+      break;
+  }
 }
 
 bool MUIButton::ShowToolTips() { return true; }
@@ -554,6 +569,9 @@ public:
   void SetState(int state);
 
   void SetColorScheme(ColorScheme cs);
+  void SetRasterScale(double scale);
+  void SetBackgroundColor(const wxColour& color);
+  void SetTextColor(const wxColour& color);
   void OnSize(wxSizeEvent& event);
   void OnLeftDown(wxMouseEvent& event);
   void OnLeftUp(wxMouseEvent& event);
@@ -571,11 +589,13 @@ private:
 
   int mState;
   float m_scaleFactor;
+  double m_rasterScale;
   wxSize m_styleToolSize;
   ColorScheme m_cs;
   int m_pixel_height;
   int m_ssfn_status;
   wxColor m_backgrounColor;
+  wxColour m_textColor;
 };
 
 MUITextButton::MUITextButton() { Init(); }
@@ -644,6 +664,8 @@ MUITextButton::~MUITextButton() {
 
 void MUITextButton::Init() {
   mState = 0;
+  m_rasterScale = 1.0;
+  m_textColor = wxColour(255, 255, 255);
   m_cs = (ColorScheme)-1;  // GLOBAL_COLOR_SCHEME_RGB;
 }
 
@@ -656,12 +678,30 @@ void MUITextButton::SetText(const wxString& text) {
 
 void MUITextButton::SetColorScheme(ColorScheme cs) {
   if (m_cs != cs) {
-    // wxColour backColor = GetGlobalColor("GREY3");
-    // SetBackgroundColour(backColor);
-
     m_cs = cs;
   }
   BuildBitmap();
+}
+
+void MUITextButton::SetRasterScale(double scale) {
+  if (scale < 0.5) scale = 1.0;
+  if (fabs(scale - m_rasterScale) < 0.01 && m_bitmap.IsOk()) return;
+  m_rasterScale = scale;
+  BuildBitmap();
+}
+
+void MUITextButton::SetBackgroundColor(const wxColour& color) {
+  if (m_backgrounColor != color) {
+    m_backgrounColor = color;
+    BuildBitmap();
+  }
+}
+
+void MUITextButton::SetTextColor(const wxColour& color) {
+  if (m_textColor != color) {
+    m_textColor = color;
+    BuildBitmap();
+  }
 }
 
 void MUITextButton::SetState(int state) { mState = state; }
@@ -672,21 +712,31 @@ void MUITextButton::OnSize(wxSizeEvent& event) {
 }
 
 void MUITextButton::BuildBitmap() {
-  int width = m_size.x;
-  int height = m_size.y;
+  if (m_text.IsEmpty()) return;
 
+  int scaled_pixel_height =
+      wxMax(1, static_cast<int>(m_pixel_height * m_rasterScale + 0.5));
+  m_ssfn_status =
+      ssfn_select(&ctx, SSFN_FAMILY_SANS, NULL, SSFN_STYLE_REGULAR,
+                  scaled_pixel_height, SSFN_MODE_ALPHA);
   if (m_ssfn_status != SSFN_OK) return;
+
+  for (const auto& [key, value] : ssfn_glyph_map) free(value);
+  ssfn_glyph_map.clear();
 
   int wbox = 0;
   int hbox = 0;
   std::string t = m_text.ToStdString();
   ssfn_bbox(&ctx, (char*)t.c_str(), 0, &wbox, &hbox);
+  if (wbox <= 0 || hbox <= 0) return;
 
   ssfn_glyph_t* glyph = ssfn_render(&ctx, '0');
+  if (!glyph) return;
   int baseline = glyph->baseline;
   free(glyph);
 
   unsigned char* image_data = (unsigned char*)calloc(1, wbox * hbox * 3);
+  if (!image_data) return;
   for (int i = 0; i < wbox * hbox; i++) {
     int idx = i * 3;
     image_data[idx] = m_backgrounColor.Red();
@@ -694,11 +744,11 @@ void MUITextButton::BuildBitmap() {
     image_data[idx + 2] = m_backgrounColor.Blue();
   }
 
-  RenderStringToBuffer(image_data, t, wbox, hbox, baseline,
-                       GetGlobalColor("CHWHT"), m_backgrounColor);
+  RenderStringToBuffer(image_data, t, wbox, hbox, baseline, m_textColor,
+                       m_backgrounColor);
 
   wxImage fimage = wxImage(wbox, hbox, image_data);
-  wxSize clip_size = wxSize(wbox, baseline + 2);
+  wxSize clip_size = wxSize(wbox, wxMin(hbox, baseline + 2));
   wxRect clip_rect = wxRect(0, 0, clip_size.x, clip_size.y);
   wxImage clip_image = fimage.GetSubImage(clip_rect);
 
@@ -739,7 +789,13 @@ MUIBar::~MUIBar() {
   delete m_followButton;
   delete m_menuButton;
   delete m_scaleButton;
-  InvalidateBitmap();
+#ifdef ocpnUSE_GL
+  if (g_bopengl && m_texture) {
+    glDeleteTextures(1, &m_texture);
+    m_texture = 0;
+  }
+#endif
+  m_bitmap = wxNullBitmap;
 }
 
 void MUIBar::Init() {
@@ -752,7 +808,9 @@ void MUIBar::Init() {
   m_canvasOptions = NULL;
   m_canvasOptionsAnimationTimer.SetOwner(this,
                                          CANVAS_OPTIONS_ANIMATION_TIMER_1);
-  m_backcolor = GetGlobalColor("GREY3");
+  const ui_theme::HudPalette pal =
+      ui_theme::GetHudPalette(GLOBAL_COLOR_SCHEME_DAY);
+  m_backcolor = pal.background;
   m_capture_size_y = 0;
 
   m_COTopOffset = 60;  //  TODO should be below GPS/Compass
@@ -764,177 +822,176 @@ void MUIBar::Init() {
   m_bEffects = false;
 #endif
   m_texture = 0;
-  m_end_margin = m_parentCanvas->GetCharWidth() / 2;
   m_scale = 0;
+  m_compact = false;
+  m_canvasOptionsBottomSheet = false;
+  m_padding = wxMax(ui_theme::kSpaceXs,
+                    static_cast<int>(6 * m_scaleFactor + 0.5));
+  m_buttonGap = wxMax(2, static_cast<int>(2 * m_scaleFactor + 0.5));
+  m_groupGap = wxMax(4, static_cast<int>(6 * m_scaleFactor + 0.5));
+  m_margin = wxMax(ui_theme::kSpaceSm,
+                   static_cast<int>(ui_theme::kSpaceMd * m_scaleFactor + 0.5));
+  m_panelRadius = ui_theme::kRadiusLg;
+  m_end_margin = m_margin;
+  m_bitmapScale = 1.0;
+  m_textureDirty = true;
+  m_hoverControl = 0;
+  m_pressedControl = 0;
 }
 
 void MUIBar::SetColorScheme(ColorScheme cs) {
-  if (m_cs != cs) {
-    if (m_zinButton) m_zinButton->SetColorScheme(cs);
-    if (m_zoutButton) m_zoutButton->SetColorScheme(cs);
-    if (m_followButton) m_followButton->SetColorScheme(cs);
-    if (m_menuButton) m_menuButton->SetColorScheme(cs);
-
-    if (m_scaleButton) m_scaleButton->SetColorScheme(cs);
-
-    m_cs = cs;
-    InvalidateBitmap();
+  if (m_cs == cs) return;
+  const ui_theme::HudPalette pal = ui_theme::GetHudPalette(cs);
+  m_backcolor = pal.background;
+  if (m_zinButton) m_zinButton->SetColorScheme(cs);
+  if (m_zoutButton) m_zoutButton->SetColorScheme(cs);
+  if (m_followButton) m_followButton->SetColorScheme(cs);
+  if (m_menuButton) m_menuButton->SetColorScheme(cs);
+  if (m_scaleButton) {
+    m_scaleButton->SetBackgroundColor(pal.background);
+    m_scaleButton->SetTextColor(pal.text);
+    m_scaleButton->SetColorScheme(cs);
   }
+  m_cs = cs;
+  InvalidateBitmap();
 }
+
 void MUIBar::InvalidateBitmap() {
   m_bitmap = wxNullBitmap;
+  m_textureDirty = true;
+}
 
-#ifdef ocpnUSE_GL
-  if (g_bopengl) {
-    glDeleteTextures(1, &m_texture);
-    m_texture = 0;
-  }
-#endif
+enum {
+  MUI_CTL_NONE = 0,
+  MUI_CTL_ZOOM_IN,
+  MUI_CTL_ZOOM_OUT,
+  MUI_CTL_SCALE,
+  MUI_CTL_FOLLOW,
+  MUI_CTL_MENU
+};
+
+int MUIBar::ControlAt(int x, int y) const {
+  auto hit = [&](int control, const wxPoint& pos, const wxSize& size) -> int {
+    wxRect rr(m_screenPos.x + pos.x, m_screenPos.y + pos.y, size.x, size.y);
+    return rr.Contains(x, y) ? control : MUI_CTL_NONE;
+  };
+  int ctl;
+  if (g_bShowMuiZoomButtons && m_zinButton &&
+      (ctl = hit(MUI_CTL_ZOOM_IN, m_zinButton->m_position,
+                 m_zinButton->m_size)) != MUI_CTL_NONE)
+    return ctl;
+  if (g_bShowMuiZoomButtons && m_zoutButton &&
+      (ctl = hit(MUI_CTL_ZOOM_OUT, m_zoutButton->m_position,
+                 m_zoutButton->m_size)) != MUI_CTL_NONE)
+    return ctl;
+  if (m_followButton &&
+      (ctl = hit(MUI_CTL_FOLLOW, m_followButton->m_position,
+                 m_followButton->m_size)) != MUI_CTL_NONE)
+    return ctl;
+  if (m_menuButton &&
+      (ctl = hit(MUI_CTL_MENU, m_menuButton->m_position,
+                 m_menuButton->m_size)) != MUI_CTL_NONE)
+    return ctl;
+  if (!m_compact && m_scaleButton &&
+      (ctl = hit(MUI_CTL_SCALE, m_scaleButton->m_position,
+                 m_scaleButton->m_size)) != MUI_CTL_NONE)
+    return ctl;
+  return MUI_CTL_NONE;
+}
+
+void MUIBar::UpdateHover(int control) {
+  if (m_hoverControl == control) return;
+  m_hoverControl = control;
+  InvalidateBitmap();
+  if (m_parentCanvas) m_parentCanvas->Refresh(false);
+}
+
+void MUIBar::SetPressed(int control) {
+  if (m_pressedControl == control) return;
+  m_pressedControl = control;
+  InvalidateBitmap();
+  if (m_parentCanvas) m_parentCanvas->Refresh(false);
 }
 
 bool MUIBar::MouseEvent(wxMouseEvent& event) {
   int x, y;
   event.GetPosition(&x, &y);
 
-  //    Check the regions
+  const int ctl = ControlAt(x, y);
   wxRect r = wxRect(m_screenPos, m_size);
   if (r.Contains(x, y)) {
-    // Check for tooltip display on hover/move events
     if (event.Moving() || event.Entering()) {
-      bool tooltipShown = false;
-
-      // Check follow button tooltip
-      if (m_followButton) {
-        wxRect rfollow(m_followButton->m_position.x,
-                       m_followButton->m_position.y, m_followButton->m_size.x,
-                       m_followButton->m_size.y);
-        rfollow.Offset(m_screenPos);
-        if (rfollow.Contains(x, y)) {
-          wxPoint screenPos = wxGetMousePosition();
-          screenPos.x += 15;
-          screenPos.y += 15;
-          TooltipManager::Get().ShowTooltipAtPosition(
-              m_parentCanvas, _("Follow Ship"), screenPos);
-          tooltipShown = true;
+      UpdateHover(ctl);
+      if (ctl != MUI_CTL_NONE) {
+        wxString tip;
+        switch (ctl) {
+          case MUI_CTL_ZOOM_IN:
+            tip = _("Zoom In");
+            break;
+          case MUI_CTL_ZOOM_OUT:
+            tip = _("Zoom Out");
+            break;
+          case MUI_CTL_SCALE:
+            tip = _("Chart Scale");
+            break;
+          case MUI_CTL_FOLLOW:
+            tip = _("Follow Ship");
+            break;
+          case MUI_CTL_MENU:
+            tip = _("Options Menu");
+            break;
+          default:
+            break;
         }
-      }
-
-      // Check menu button tooltip
-      if (!tooltipShown) {
-        wxRect rmenu(m_menuButton->m_position.x, m_menuButton->m_position.y,
-                     m_menuButton->m_size.x, m_menuButton->m_size.y);
-        rmenu.Offset(m_screenPos);
-        if (rmenu.Contains(x, y)) {
+        if (!tip.IsEmpty()) {
           wxPoint screenPos = wxGetMousePosition();
           screenPos.x += 15;
           screenPos.y += 15;
-          TooltipManager::Get().ShowTooltipAtPosition(
-              m_parentCanvas, _("Options Menu"), screenPos);
-          tooltipShown = true;
-        }
-      }
-
-      // Check zoom buttons tooltips if enabled
-      if (!tooltipShown && g_bShowMuiZoomButtons) {
-        wxRect rzin(m_zinButton->m_position.x, m_zinButton->m_position.y,
-                    m_zinButton->m_size.x, m_zinButton->m_size.y);
-        rzin.Offset(m_screenPos);
-        if (rzin.Contains(x, y)) {
-          wxPoint screenPos = wxGetMousePosition();
-          screenPos.x += 15;
-          screenPos.y += 15;
-          TooltipManager::Get().ShowTooltipAtPosition(m_parentCanvas,
-                                                      _("Zoom In"), screenPos);
-          tooltipShown = true;
-        } else {
-          wxRect rzout(m_zoutButton->m_position.x, m_zoutButton->m_position.y,
-                       m_zoutButton->m_size.x, m_zoutButton->m_size.y);
-          rzout.Offset(m_screenPos);
-          if (rzout.Contains(x, y)) {
-            wxPoint screenPos = wxGetMousePosition();
-            screenPos.x += 15;
-            screenPos.y += 15;
-            TooltipManager::Get().ShowTooltipAtPosition(
-                m_parentCanvas, _("Zoom Out"), screenPos);
-            tooltipShown = true;
-          }
-        }
-      }
-
-      // Check scale button tooltip
-      if (!tooltipShown && m_scaleButton) {
-        wxRect rscale(m_scaleButton->m_position.x, m_scaleButton->m_position.y,
-                      m_scaleButton->m_size.x, m_scaleButton->m_size.y);
-        rscale.Offset(m_screenPos);
-        if (rscale.Contains(x, y)) {
-          wxPoint screenPos = wxGetMousePosition();
-          screenPos.x += 15;
-          screenPos.y += 15;
-          TooltipManager::Get().ShowTooltipAtPosition(
-              m_parentCanvas, _("Chart Scale"), screenPos);
-          tooltipShown = true;
+          TooltipManager::Get().ShowTooltipAtPosition(m_parentCanvas, tip,
+                                                      screenPos);
         }
       }
     }
 
-    // Check buttons for clicks
     if (event.LeftDown()) {
-      if (g_bShowMuiZoomButtons) {
-        wxRect rzin(m_zinButton->m_position.x, m_zinButton->m_position.y,
-                    m_zinButton->m_size.x, m_zinButton->m_size.y);
-        rzin.Offset(m_screenPos);
-        if (rzin.Contains(x, y)) {
-          wxCommandEvent evt(wxEVT_COMMAND_MENU_SELECTED, ID_ZOOMIN);
-          m_parentCanvas->GetEventHandler()->AddPendingEvent(evt);
-          if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
-          return true;
-        }
-
-        wxRect rzout(m_zoutButton->m_position.x, m_zoutButton->m_position.y,
-                     m_zoutButton->m_size.x, m_zoutButton->m_size.y);
-        rzout.Offset(m_screenPos);
-        if (rzout.Contains(x, y)) {
-          wxCommandEvent evt(wxEVT_COMMAND_MENU_SELECTED, ID_ZOOMOUT);
-          m_parentCanvas->GetEventHandler()->AddPendingEvent(evt);
-          if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
-        }
+      SetPressed(ctl);
+      if (ctl == MUI_CTL_ZOOM_IN) {
+        wxCommandEvent evt(wxEVT_COMMAND_MENU_SELECTED, ID_ZOOMIN);
+        m_parentCanvas->GetEventHandler()->AddPendingEvent(evt);
+        if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
+        return true;
       }
-
-      if (m_followButton) {
-        wxRect rfollow(m_followButton->m_position.x,
-                       m_followButton->m_position.y, m_followButton->m_size.x,
-                       m_followButton->m_size.y);
-        rfollow.Offset(m_screenPos);
-        if (rfollow.Contains(x, y)) {
-          wxCommandEvent evt(wxEVT_COMMAND_MENU_SELECTED, ID_FOLLOW);
-          m_parentCanvas->GetEventHandler()->AddPendingEvent(evt);
-          if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
-        }
+      if (ctl == MUI_CTL_ZOOM_OUT) {
+        wxCommandEvent evt(wxEVT_COMMAND_MENU_SELECTED, ID_ZOOMOUT);
+        m_parentCanvas->GetEventHandler()->AddPendingEvent(evt);
+        if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
+        return true;
       }
-
-      wxRect rmenu(m_menuButton->m_position.x, m_menuButton->m_position.y,
-                   m_menuButton->m_size.x, m_menuButton->m_size.y);
-      rmenu.Offset(m_screenPos);
-      if (rmenu.Contains(x, y)) {
+      if (ctl == MUI_CTL_FOLLOW) {
+        wxCommandEvent evt(wxEVT_COMMAND_MENU_SELECTED, ID_FOLLOW);
+        m_parentCanvas->GetEventHandler()->AddPendingEvent(evt);
+        if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
+        return true;
+      }
+      if (ctl == MUI_CTL_MENU) {
         HandleMenuClick();
         if (g_focusCanvas) g_focusCanvas->TriggerDeferredFocus();
+        return true;
       }
     } else if (event.LeftUp()) {
-      if (m_scaleButton) {
-        wxRect rscale(m_scaleButton->m_position.x, m_scaleButton->m_position.y,
-                      m_scaleButton->m_size.x, m_scaleButton->m_size.y);
-        rscale.Offset(m_screenPos);
-        if (rscale.Contains(x, y)) {
-          OnScaleSelected(event);
-        }
+      const int pressed = m_pressedControl;
+      SetPressed(MUI_CTL_NONE);
+      if (pressed == MUI_CTL_SCALE && ctl == MUI_CTL_SCALE) {
+        OnScaleSelected(event);
       }
     }
     return true;
   } else {
-    // Mouse is outside MUIBar - hide any tooltips
     if (event.Moving() || event.Leaving()) {
+      UpdateHover(MUI_CTL_NONE);
       TooltipManager::Get().HideTooltip();
     }
+    if (m_pressedControl != MUI_CTL_NONE) SetPressed(MUI_CTL_NONE);
   }
   return false;
 }
@@ -979,108 +1036,180 @@ void MUIBar::SetCanvasENCAvailable(bool avail) {
 void MUIBar::CreateControls() {
   wxString iconDir = g_Platform->GetSharedDataDir() + "uidata/MUI_flat/";
 
-  // Build one button to get sizes
-  MUIButton* tb = new MUIButton(m_parentCanvas, ID_ZOOMIN, m_scaleFactor,
+  m_padding = wxMax(ui_theme::kSpaceXs,
+                    static_cast<int>(6 * m_scaleFactor + 0.5));
+  m_buttonGap = wxMax(2, static_cast<int>(2 * m_scaleFactor + 0.5));
+  m_groupGap = wxMax(4, static_cast<int>(6 * m_scaleFactor + 0.5));
+  m_margin = wxMax(ui_theme::kSpaceSm,
+                   static_cast<int>(ui_theme::kSpaceMd * m_scaleFactor + 0.5));
+
+  if (g_bShowMuiZoomButtons) {
+    m_zinButton = new MUIButton(m_parentCanvas, ID_ZOOMIN, m_scaleFactor,
                                 iconDir + "MUI_zoom-in.svg");
-  wxSize button_size = tb->m_size;
-  delete tb;
-
-  if (m_orientation == wxHORIZONTAL) {
-    // Buttons
-
-    int xoff = 0;
-    if (g_bShowMuiZoomButtons) {
-      m_zinButton = new MUIButton(m_parentCanvas, ID_ZOOMIN, m_scaleFactor,
-                                  iconDir + "MUI_zoom-in.svg");
-      m_zinButton->m_position = wxPoint(xoff, 0);
-      xoff += m_zinButton->m_size.x;
-
-      m_zoutButton = new MUIButton(m_parentCanvas, ID_ZOOMOUT, m_scaleFactor,
-                                   iconDir + "MUI_zoom-out.svg");
-      m_zoutButton->m_position = wxPoint(xoff, 0);
-      xoff += m_zoutButton->m_size.x;
-    }
+    m_zoutButton = new MUIButton(m_parentCanvas, ID_ZOOMOUT, m_scaleFactor,
+                                 iconDir + "MUI_zoom-out.svg");
+  }
 
 #ifndef __ANDROID__
-    //  Scale
-
+  if (m_orientation == wxHORIZONTAL) {
     m_scaleButton = new MUITextButton(m_parentCanvas, wxID_ANY, m_scaleFactor,
                                       GetBackgroundColor(), "1:400000");
-
-    m_scaleButton->m_position = wxPoint(xoff, 0);
-    if (m_scaleButton->GetButtonBitmap().IsOk()) {
-      int bm_pos_y = (m_scaleButton->GetSize().y -
-                      m_scaleButton->GetButtonBitmap().GetHeight()) /
-                     2;
-      m_scaleButton->m_position = wxPoint(xoff, bm_pos_y);
-    }
-    xoff += m_scaleButton->m_size.x;
-
-    m_followButton = new MUIButton(
-        m_parentCanvas, ID_FOLLOW, m_scaleFactor, iconDir + "MUI_follow.svg",
-        iconDir + "MUI_follow_active.svg", iconDir + "MUI_follow_ahead.svg");
-    m_followButton->m_position = wxPoint(xoff, 0);
-    xoff += m_followButton->m_size.x;
-#endif
-
-    m_menuButton = new MUIButton(m_parentCanvas, ID_MUI_MENU, m_scaleFactor,
-                                 iconDir + "MUI_menu.svg");
-    m_menuButton->m_position = wxPoint(xoff, 0);
-    xoff += m_menuButton->m_size.x;
-    m_size.x = xoff;
-    m_size.y = button_size.y;
-
-  } else {
-    int yoff = 0;
-
-    // Buttons
-    if (g_bShowMuiZoomButtons) {
-      m_zinButton = new MUIButton(m_parentCanvas, ID_ZOOMIN, m_scaleFactor,
-                                  iconDir + "MUI_zoom-in.svg");
-      m_zinButton->m_position = wxPoint(0, yoff);
-      yoff += m_zinButton->m_size.y;
-
-      m_zoutButton = new MUIButton(m_parentCanvas, ID_ZOOMOUT, m_scaleFactor,
-                                   iconDir + "MUI_zoom-out.svg");
-      m_zoutButton->m_position = wxPoint(0, yoff);
-      yoff += m_zoutButton->m_size.y;
-    }
-
-#ifndef __ANDROID__
-    m_followButton = new MUIButton(
-        m_parentCanvas, ID_FOLLOW, m_scaleFactor, iconDir + "MUI_follow.svg",
-        iconDir + "MUI_follow_active.svg", iconDir + "MUI_follow_ahead.svg");
-    m_followButton->m_position = wxPoint(0, yoff);
-    yoff += m_followButton->m_size.y;
-#endif
-
-    m_menuButton = new MUIButton(m_parentCanvas, ID_MUI_MENU, m_scaleFactor,
-                                 iconDir + "MUI_menu.svg");
-    m_menuButton->m_position = wxPoint(0, yoff);
-    yoff += m_menuButton->m_size.y;
-
-    m_size.y = yoff;
-    m_size.x = button_size.x;
   }
+  m_followButton = new MUIButton(
+      m_parentCanvas, ID_FOLLOW, m_scaleFactor, iconDir + "MUI_follow.svg",
+      iconDir + "MUI_follow_active.svg", iconDir + "MUI_follow_ahead.svg");
+#endif
+
+  m_menuButton = new MUIButton(m_parentCanvas, ID_MUI_MENU, m_scaleFactor,
+                               iconDir + "MUI_menu.svg");
+
+  LayoutControls();
 }
 
+int MUIBar::LayoutHorizontal(bool compact, int xoff, int yoff, int gap,
+                             int groupGap) {
+  int x = xoff;
+  bool haveGroup = false;
+  auto startGroup = [&]() {
+    if (haveGroup) x += groupGap;
+    haveGroup = true;
+  };
+
+  if (g_bShowMuiZoomButtons && m_zinButton && m_zoutButton) {
+    startGroup();
+    m_zinButton->m_position = wxPoint(x, yoff);
+    x += m_zinButton->m_size.x + gap;
+    m_zoutButton->m_position = wxPoint(x, yoff);
+    x += m_zoutButton->m_size.x;
+  }
+
+  if (!compact && m_scaleButton) {
+    startGroup();
+    m_scaleButton->m_position = wxPoint(x, yoff);
+    x += m_scaleButton->m_size.x;
+  }
+
+  if (m_followButton || m_menuButton) {
+    startGroup();
+    if (m_followButton) {
+      m_followButton->m_position = wxPoint(x, yoff);
+      x += m_followButton->m_size.x + gap;
+    }
+    if (m_menuButton) {
+      m_menuButton->m_position = wxPoint(x, yoff);
+      x += m_menuButton->m_size.x;
+    }
+  }
+  return x;
+}
+
+int MUIBar::LayoutVertical(int xoff, int yoff, int gap) {
+  int y = yoff;
+  bool haveGroup = false;
+  auto startGroup = [&]() {
+    if (haveGroup) y += m_groupGap;
+    haveGroup = true;
+  };
+
+  if (g_bShowMuiZoomButtons && m_zinButton && m_zoutButton) {
+    startGroup();
+    m_zinButton->m_position = wxPoint(xoff, y);
+    y += m_zinButton->m_size.y + gap;
+    m_zoutButton->m_position = wxPoint(xoff, y);
+    y += m_zoutButton->m_size.y;
+  }
+  if (m_followButton || m_menuButton) {
+    startGroup();
+    if (m_followButton) {
+      m_followButton->m_position = wxPoint(xoff, y);
+      y += m_followButton->m_size.y + gap;
+    }
+    if (m_menuButton) {
+      m_menuButton->m_position = wxPoint(xoff, y);
+      y += m_menuButton->m_size.y;
+    }
+  }
+  return y;
+}
+
+void MUIBar::LayoutControls() {
+  int maxW = 0, maxH = 0;
+  auto consider = [&](MUIButton* b) {
+    if (!b) return;
+    maxW = wxMax(maxW, b->m_size.x);
+    maxH = wxMax(maxH, b->m_size.y);
+  };
+  if (g_bShowMuiZoomButtons) {
+    consider(m_zinButton);
+    consider(m_zoutButton);
+  }
+  consider(m_followButton);
+  consider(m_menuButton);
+  if (m_scaleButton) {
+    maxW = wxMax(maxW, m_scaleButton->m_size.x);
+    maxH = wxMax(maxH, m_scaleButton->m_size.y);
+  }
+  if (maxW == 0) maxW = wxMax(24, static_cast<int>(32 * m_scaleFactor));
+
+  if (m_orientation == wxHORIZONTAL) {
+    int end = LayoutHorizontal(m_compact, m_padding, m_padding, m_buttonGap,
+                               m_groupGap);
+    m_size = wxSize(end + m_padding, maxH + 2 * m_padding);
+  } else {
+    int end = LayoutVertical(m_padding, m_padding, m_buttonGap);
+    m_size = wxSize(maxW + 2 * m_padding, end + m_padding);
+  }
+  m_panelRadius = wxMin(m_size.x, m_size.y) / 2;
+}
+
+void MUIBar::SetCompact(bool compact) {
+  if (m_compact == compact) return;
+  m_compact = compact;
+  LayoutControls();
+  InvalidateBitmap();
+}
+
+int MUIBar::GetPreferredWidth(bool compact) const {
+  int w = 0;
+  bool haveGroup = false;
+  auto addGroup = [&]() {
+    if (haveGroup) w += m_groupGap;
+    haveGroup = true;
+  };
+  if (g_bShowMuiZoomButtons && m_zinButton && m_zoutButton) {
+    addGroup();
+    w += m_zinButton->m_size.x + m_buttonGap + m_zoutButton->m_size.x;
+  }
+  if (!compact && m_scaleButton) {
+    addGroup();
+    w += m_scaleButton->m_size.x;
+  }
+  if (m_followButton || m_menuButton) {
+    addGroup();
+    if (m_followButton) w += m_followButton->m_size.x;
+    if (m_followButton && m_menuButton) w += m_buttonGap;
+    if (m_menuButton) w += m_menuButton->m_size.x;
+  }
+  return w + 2 * m_padding;
+}
+
+int MUIBar::GetMargin() const { return m_margin; }
+
 void MUIBar::SetBestPosition() {
-  int x =
-      (m_parentCanvas->GetClientSize().x - (m_size.x + (m_end_margin) * 2.00));
-
-  int bottomOffset = 6;
-
+  int x = m_parentCanvas->GetClientSize().x - m_size.x - m_margin;
+  int bottomOffset = wxMax(ui_theme::kSpaceSm,
+                           static_cast<int>(ui_theme::kSpaceSm * m_scaleFactor +
+                                            0.5));
   int y = m_parentCanvas->GetClientSize().y - m_size.y - bottomOffset;
-  // if ( g_bopengl){
-  //   y -= m_parentCanvas->GetClientSize().y % 1;
-  // }
+  x = wxMax(m_margin, x);
+  y = wxMax(m_margin, y);
 
-  wxPoint position = wxPoint(x, y);
-  m_screenPos = position;
+  m_screenPos = wxPoint(x, y);
 
   if (m_canvasOptions) {
     m_canvasOptions->Destroy();
     m_canvasOptions = 0;
+    m_canvasOptionsBottomSheet = false;
   }
 }
 
@@ -1112,24 +1241,36 @@ void MUIBar::HandleMenuClick() {
   if (!m_canvasOptions) {
     m_canvasOptions = new CanvasOptions(m_parentCanvas);
 
-    // calculate best size for CanvasOptions dialog
-
-    wxPoint parentClientUpperRight =
-        m_parentCanvas->ClientToScreen(wxPoint(m_parentCanvas->GetSize().x, 0));
-    wxPoint muibar_top = m_parentCanvas->ClientToScreen(m_screenPos);
-    int size_y = muibar_top.y - (parentClientUpperRight.y + m_COTopOffset);
-    size_y -= m_parentCanvas->GetCharHeight();
-    size_y = wxMax(size_y, 100);  // ensure always big enough to see
-
-    m_canvasOptions->SetSize(wxSize(-1, size_y));
-    m_canvasOptionsFullSize = m_canvasOptions->GetSize();
-    m_canvasOptionsFullSize.x +=
-        m_canvasOptions->GetCharWidth();  // Allow for scroll bar, since
-                                          // sizer won't do it.
-
-    m_currentCOPos = m_parentCanvas->ClientToScreen(
-        wxPoint(m_parentCanvas->GetSize().x, m_COTopOffset));
-
+    //  Modern responsive drawer: a right-side sheet on wide/mouse canvases,
+    //  and a bottom sheet on narrow or touch layouts.
+    const wxSize canvasSize = m_parentCanvas->GetClientSize();
+    const wxSize bestSize = m_canvasOptions->GetBestSize();
+    const int margin = m_margin;
+    m_canvasOptionsBottomSheet = g_btouch || canvasSize.x < 620;
+    if (m_canvasOptionsBottomSheet) {
+      int w = wxMax(240, canvasSize.x - margin * 2);
+      int desiredH = wxMax(360, canvasSize.y * 3 / 5);
+      int h = wxMin(desiredH, wxMax(200, canvasSize.y - margin * 2));
+      w = wxMin(w, wxMax(240, canvasSize.x - margin * 2));
+      m_canvasOptionsFullSize = wxSize(w, h);
+      m_targetCOPos = m_parentCanvas->ClientToScreen(
+          wxPoint((canvasSize.x - w) / 2, canvasSize.y - h - margin));
+    } else {
+      int desiredW = wxMax(bestSize.x + 12,
+                           wxMin(360, static_cast<int>(canvasSize.x * 0.36)));
+      int w = wxMin(desiredW, wxMax(280, canvasSize.x - margin * 2));
+      int top = wxMin(m_COTopOffset, wxMax(margin, canvasSize.y / 5));
+      int bottomLimit = m_screenPos.y - margin;
+      int availH = wxMax(220, bottomLimit - top);
+      int desiredH = wxMax(480, wxMin(600, canvasSize.y * 3 / 4));
+      int h = wxMin(wxMax(bestSize.y, desiredH), availH);
+      m_canvasOptionsFullSize = wxSize(w, h);
+      m_targetCOPos = m_parentCanvas->ClientToScreen(
+          wxPoint(canvasSize.x - w - margin, top));
+    }
+    m_canvasOptions->SetSize(
+        wxRect(m_targetCOPos, m_canvasOptionsFullSize));
+    m_currentCOPos = m_targetCOPos;
     m_canvasOptions->Move(m_currentCOPos);
     m_canvasOptions->Hide();
   }
@@ -1214,177 +1355,234 @@ void MUIBar::CaptureCanvasOptionsBitmapChain(wxTimerEvent& event) {
 }
 
 wxBitmap& MUIBar::CreateBitmap(double displayScale) {
-  if (m_bitmap.IsOk()) return m_bitmap;
+  if (displayScale < 0.5) displayScale = 1.0;
+  if (m_bitmap.IsOk() && fabs(m_bitmapScale - displayScale) < 0.01)
+    return m_bitmap;
 
-  // Make the bitmap
-  int width = m_size.x;
-  int height = m_size.y;
+  const ui_theme::HudPalette pal = ui_theme::GetHudPalette(m_cs);
+  const int width = wxMax(1, static_cast<int>(m_size.x * displayScale + 0.5));
+  const int height = wxMax(1, static_cast<int>(m_size.y * displayScale + 0.5));
 
   wxMemoryDC mdc;
-  wxBitmap bm(width, height);
+  wxBitmap bm(width, height, 32);
   mdc.SelectObject(bm);
   mdc.SetBackground(wxBrush(GetBackgroundColor()));
-
   mdc.Clear();
 
-  wxBitmap bmd;
-  if (g_bShowMuiZoomButtons) {
-    wxBitmap bmd = m_zinButton->GetButtonBitmap();
-    if (bmd.IsOk())
-      mdc.DrawBitmap(bmd, m_zinButton->m_position.x, m_zinButton->m_position.y,
-                     false);
+  //  Draw the rounded HUD panel, hairline border and interaction highlight.
+#if wxUSE_GRAPHICS_CONTEXT
+  {
+    std::unique_ptr<wxGraphicsContext> gc(
+        wxGraphicsContext::Create(mdc));
+    if (gc) {
+      const double radius = m_panelRadius * displayScale;
+      gc->SetBrush(gc->CreateBrush(wxBrush(GetBackgroundColor())));
+      wxPen borderPen(pal.border, wxMax(1, static_cast<int>(displayScale + 0.5)));
+      gc->SetPen(gc->CreatePen(borderPen));
+      gc->DrawRoundedRectangle(0.5, 0.5, width - 1.0, height - 1.0, radius);
 
-    bmd = m_zoutButton->GetButtonBitmap();
-    if (bmd.IsOk())
-      mdc.DrawBitmap(bmd, m_zoutButton->m_position.x,
-                     m_zoutButton->m_position.y, false);
-  }
+      auto drawHighlight = [&](int control) {
+        if (control == MUI_CTL_NONE) return;
+        wxPoint pos;
+        wxSize sz;
+        switch (control) {
+          case MUI_CTL_ZOOM_IN:
+            if (!m_zinButton) return;
+            pos = m_zinButton->m_position;
+            sz = m_zinButton->m_size;
+            break;
+          case MUI_CTL_ZOOM_OUT:
+            if (!m_zoutButton) return;
+            pos = m_zoutButton->m_position;
+            sz = m_zoutButton->m_size;
+            break;
+          case MUI_CTL_SCALE:
+            if (!m_scaleButton || m_compact) return;
+            pos = m_scaleButton->m_position;
+            sz = m_scaleButton->m_size;
+            break;
+          case MUI_CTL_FOLLOW:
+            if (!m_followButton) return;
+            pos = m_followButton->m_position;
+            sz = m_followButton->m_size;
+            break;
+          case MUI_CTL_MENU:
+            if (!m_menuButton) return;
+            pos = m_menuButton->m_position;
+            sz = m_menuButton->m_size;
+            break;
+          default:
+            return;
+        }
+        const wxColour& col =
+            (m_pressedControl == control) ? pal.pressed : pal.hover;
+        const double inset = 2.0 * displayScale;
+        const double x = pos.x * displayScale + inset;
+        const double y = pos.y * displayScale + inset;
+        const double w = sz.x * displayScale - 2 * inset;
+        const double h = sz.y * displayScale - 2 * inset;
+        gc->SetPen(*wxTRANSPARENT_PEN);
+        gc->SetBrush(gc->CreateBrush(wxBrush(col)));
+        gc->DrawRoundedRectangle(x, y, w, h,
+                                 wxMax(4.0, wxMin(w, h) * 0.42));
+      };
 
-  if (m_scaleButton) {
-    bmd = m_scaleButton->GetButtonBitmap();
-    if (bmd.IsOk()) {
-      int bm_pos_y = (m_scaleButton->GetSize().y - bmd.GetHeight()) / 2;
-      int bm_pos_x = m_scaleButton->m_position.x +
-                     (m_scaleButton->GetSize().x - bmd.GetWidth()) / 2;
+      if (m_pressedControl != MUI_CTL_NONE)
+        drawHighlight(m_pressedControl);
+      else
+        drawHighlight(m_hoverControl);
 
-      mdc.DrawBitmap(bmd, bm_pos_x, bm_pos_y, false);
+      //  Subtle accent marker when follow mode is active.
+      if (m_followButton && m_followButton->GetState() != 0) {
+        const wxPoint pos = m_followButton->m_position;
+        const wxSize sz = m_followButton->m_size;
+        const double w = wxMax(6.0, 10.0 * displayScale);
+        const double h = wxMax(2.0, 2.0 * displayScale);
+        const double x =
+            (pos.x + sz.x / 2.0) * displayScale - w / 2.0;
+        const double y = (pos.y + sz.y) * displayScale - h -
+                         4.0 * displayScale;
+        gc->SetPen(*wxTRANSPARENT_PEN);
+        gc->SetBrush(gc->CreateBrush(wxBrush(pal.accent)));
+        gc->DrawRoundedRectangle(x, y, w, h, h / 2.0);
+      }
+      gc->Flush();
     }
   }
+#endif
 
-  if (m_followButton) {
-    bmd = m_followButton->GetButtonBitmap();
-    if (bmd.IsOk())
-      mdc.DrawBitmap(bmd, m_followButton->m_position.x,
-                     m_followButton->m_position.y, false);
+  auto drawButton = [&](MUIButton* button) {
+    if (!button) return;
+    button->SetRasterScale(displayScale);
+    wxBitmap bmp = button->GetButtonBitmap();
+    if (!bmp.IsOk()) return;
+    const int x = static_cast<int>(button->m_position.x * displayScale + 0.5);
+    const int y = static_cast<int>(button->m_position.y * displayScale + 0.5);
+    mdc.DrawBitmap(bmp, x, y, false);
+  };
+
+  if (g_bShowMuiZoomButtons) {
+    drawButton(m_zinButton);
+    drawButton(m_zoutButton);
   }
+  drawButton(m_followButton);
+  drawButton(m_menuButton);
 
-  if (m_menuButton) {
-    bmd = m_menuButton->GetButtonBitmap();
-    if (bmd.IsOk())
-      mdc.DrawBitmap(bmd, m_menuButton->m_position.x,
-                     m_menuButton->m_position.y, false);
+  if (!m_compact && m_scaleButton) {
+    m_scaleButton->SetRasterScale(displayScale);
+    wxBitmap bmp = m_scaleButton->GetButtonBitmap();
+    if (bmp.IsOk()) {
+      const int bx = static_cast<int>(
+          (m_scaleButton->m_position.x +
+           (m_scaleButton->m_size.x - bmp.GetWidth() / displayScale) / 2.0) *
+              displayScale +
+          0.5);
+      const int by = static_cast<int>(
+          (m_scaleButton->m_position.y +
+           (m_scaleButton->m_size.y - bmp.GetHeight() / displayScale) / 2.0) *
+              displayScale +
+          0.5);
+      mdc.DrawBitmap(bmp, bx, by, false);
+    }
   }
 
   mdc.SelectObject(wxNullBitmap);
 
   m_bitmap = bm;
+  m_bitmapScale = displayScale;
+  m_textureDirty = true;
   return m_bitmap;
 }
 
 void MUIBar::DrawGL(ocpnDC& gldc, double displayScale) {
 #ifdef ocpnUSE_GL
-
-  wxColour backColor = GetBackgroundColor();
-  gldc.SetBrush(wxBrush(backColor));
-  gldc.SetPen(wxPen(backColor));
-
-  wxRect r = wxRect(m_screenPos, m_size);
-  if (m_orientation == wxHORIZONTAL)
-    gldc.DrawRoundedRectangle(
-        (r.x - m_end_margin / 2) * displayScale, (r.y - 1) * displayScale,
-        (r.width + m_end_margin) * displayScale, (r.height + 2) * displayScale,
-        (m_end_margin * 1) * displayScale);
-  else
-    gldc.DrawRoundedRectangle((r.x - 1) * displayScale,
-                              (r.y - m_end_margin / 2) * displayScale,
-                              (r.width + 2) * displayScale,
-                              (r.height + 2 * m_end_margin) * displayScale,
-                              (m_end_margin * 1.5) * displayScale);
-
-  int width = m_size.x;
-  int height = m_size.y;
-
+  if (displayScale < 0.5) displayScale = 1.0;
   CreateBitmap(displayScale);
+  if (!m_bitmap.IsOk()) return;
 
-  // Make a GL texture
+  const int width = m_bitmap.GetWidth();
+  const int height = m_bitmap.GetHeight();
+
+  // Make a GL texture once and only re-upload when the cached bitmap changes.
   if (!m_texture) {
     glGenTextures(1, &m_texture);
-
     glBindTexture(g_texture_rectangle_format, m_texture);
     glTexParameterf(g_texture_rectangle_format, GL_TEXTURE_MIN_FILTER,
-                    GL_NEAREST);
+                    GL_LINEAR);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_MAG_FILTER,
-                    GL_NEAREST);
+                    GL_LINEAR);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_S,
                     GL_CLAMP_TO_EDGE);
     glTexParameteri(g_texture_rectangle_format, GL_TEXTURE_WRAP_T,
                     GL_CLAMP_TO_EDGE);
+    m_textureDirty = true;
   } else {
     glBindTexture(g_texture_rectangle_format, m_texture);
   }
 
-  // fill texture data
-  if (m_bitmap.IsOk()) {
+  if (m_textureDirty) {
     wxImage image = m_bitmap.ConvertToImage();
-    if (image.IsOk()) {
-      unsigned char* d = image.GetData();
-      if (d) {
-        unsigned char* e = new unsigned char[4 * width * height];
-        for (int y = 0; y < height; y++)
-          for (int x = 0; x < width; x++) {
-            int i = y * width + x;
-            memcpy(e + 4 * i, d + 3 * i, 3);
-            e[4 * i + 3] =
-                255;  // d[3*i + 2] == 255 ? 0:255; //255 - d[3 * i + 2];
-          }
-        glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, width, height, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, e);
-        delete[] e;
-        glDisable(g_texture_rectangle_format);
-        glDisable(GL_BLEND);
+    unsigned char* d = image.GetData();
+    if (d) {
+      const ui_theme::HudPalette pal = ui_theme::GetHudPalette(m_cs);
+      unsigned char* e = new unsigned char[4 * width * height];
+      const double radius =
+          wxMin(m_panelRadius * displayScale, wxMin(width, height) * 0.5);
+      for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+          const int i = y * width + x;
+          memcpy(e + 4 * i, d + 3 * i, 3);
+          const double sx = x + 0.5;
+          const double sy = y + 0.5;
+          const double qx = wxMax(radius, wxMin(width - radius, sx));
+          const double qy = wxMax(radius, wxMin(height - radius, sy));
+          const double dist = hypot(sx - qx, sy - qy);
+          double coverage = 1.0;
+          if (dist > radius)
+            coverage = wxMax(0.0, (radius + 0.75 - dist) / 0.75);
+          e[4 * i + 3] = static_cast<unsigned char>(
+              wxMin(255.0, coverage * pal.opacity + 0.5));
+        }
       }
+      glTexImage2D(g_texture_rectangle_format, 0, GL_RGBA, width, height, 0,
+                   GL_RGBA, GL_UNSIGNED_BYTE, e);
+      delete[] e;
+      m_textureDirty = false;
     }
   }
 
-  // Render the texture
-  if (m_texture) {
-    glEnable(g_texture_rectangle_format);
-    glBindTexture(g_texture_rectangle_format, m_texture);
-    glEnable(GL_BLEND);
+  glEnable(g_texture_rectangle_format);
+  glBindTexture(g_texture_rectangle_format, m_texture);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    int x0 = m_screenPos.x, x1 = x0 + width;
-    int y0 = m_screenPos.y - 0, y1 = y0 + height;
-    x0 *= displayScale;
-    x1 *= displayScale;
-    y0 *= displayScale;
-    y1 *= displayScale;
+  const float x0 =
+      static_cast<float>(m_screenPos.x * displayScale);
+  const float y0 =
+      static_cast<float>(m_screenPos.y * displayScale);
+  const float x1 =
+      static_cast<float>((m_screenPos.x + m_size.x) * displayScale);
+  const float y1 =
+      static_cast<float>((m_screenPos.y + m_size.y) * displayScale);
 
-    float tx, ty;
-    if (GL_TEXTURE_RECTANGLE_ARB == g_texture_rectangle_format)
-      tx = width, ty = height;
-    else
-      tx = ty = 1;
+  const float tx =
+      (GL_TEXTURE_RECTANGLE_ARB == g_texture_rectangle_format)
+          ? static_cast<float>(width)
+          : 1.0f;
+  const float ty =
+      (GL_TEXTURE_RECTANGLE_ARB == g_texture_rectangle_format)
+          ? static_cast<float>(height)
+          : 1.0f;
 
-    float coords[8];
-    float uv[8];
+  float coords[8] = {x0, y0, x1, y0, x1, y1, x0, y1};
+  float uv[8] = {0, 0, tx, 0, tx, ty, 0, ty};
 
-    // normal uv
-    uv[0] = 0;
-    uv[1] = 0;
-    uv[2] = tx;
-    uv[3] = 0;
-    uv[4] = tx;
-    uv[5] = ty;
-    uv[6] = 0;
-    uv[7] = ty;
+  m_parentCanvas->GetglCanvas()->RenderTextures(gldc, coords, uv, 4,
+                                                m_parentCanvas->GetpVP());
 
-    // pixels
-    coords[0] = x0;
-    coords[1] = y0;
-    coords[2] = x1;
-    coords[3] = y0;
-    coords[4] = x1;
-    coords[5] = y1;
-    coords[6] = x0;
-    coords[7] = y1;
-
-    m_parentCanvas->GetglCanvas()->RenderTextures(gldc, coords, uv, 4,
-                                                  m_parentCanvas->GetpVP());
-
-    glDisable(g_texture_rectangle_format);
-    glBindTexture(g_texture_rectangle_format, 0);
-    glDisable(GL_BLEND);
-  }
+  glDisable(g_texture_rectangle_format);
+  glBindTexture(g_texture_rectangle_format, 0);
+  glDisable(GL_BLEND);
 #endif
 
   return;
@@ -1401,14 +1599,17 @@ void MUIBar::ResetCanvasOptions() {
 }
 
 void MUIBar::PullCanvasOptions() {
-  //  Target position
-  int cox = m_parentCanvas->GetSize().x - m_canvasOptionsFullSize.x;
-  int coy = m_COTopOffset;
-  m_targetCOPos = m_parentCanvas->ClientToScreen(wxPoint(cox, coy));
-
+  if (!m_canvasOptions) return;
   if (!m_bEffects) {
+    m_canvasOptions->SetSize(
+        wxRect(m_targetCOPos, m_canvasOptionsFullSize));
     m_canvasOptions->Move(m_targetCOPos);
     m_canvasOptions->Show();
+    m_canvasOptions->Raise();
+    wxWindow* co = m_canvasOptions;
+    co->CallAfter([co]() {
+      if (co->IsShown()) co->Raise();
+    });
     return;
   }
 
@@ -1451,14 +1652,13 @@ void MUIBar::PushCanvasOptions() {
 
   //  Setup animation parameters
 
-  //  Target position
-  int cox = m_parentCanvas->GetSize().x;
-  int coy = 20;
-
-  if (1)
-    m_targetCOPos = m_parentCanvas->ClientToScreen(wxPoint(cox, coy));
-  else
-    m_targetCOPos = wxPoint(cox, coy);
+  //  Targeted off-screen position for the slide-out animation.
+  const wxSize canvasSize = m_parentCanvas->GetClientSize();
+  wxPoint offscreen =
+      m_canvasOptionsBottomSheet
+          ? wxPoint(m_targetCOPos.x, canvasSize.y + m_margin)
+          : wxPoint(canvasSize.x + m_margin, m_targetCOPos.y);
+  m_targetCOPos = m_parentCanvas->ClientToScreen(offscreen);
 
   //  Start Position
   m_startCOPos = m_canvasOptions->GetPosition();

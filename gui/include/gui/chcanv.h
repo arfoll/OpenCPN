@@ -1360,6 +1360,8 @@ private:
   wxLongLong m_chart_drag_inertia_start_time;
   bool m_chart_drag_inertia_active;
   double m_last_elapsed;
+  double m_inertia_remainder_x;
+  double m_inertia_remainder_y;
   std::vector<int> m_drag_vec_x;
   std::vector<int> m_drag_vec_y;
   std::vector<double> m_drag_vec_t;
