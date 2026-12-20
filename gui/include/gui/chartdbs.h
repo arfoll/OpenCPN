@@ -285,6 +285,7 @@ private:
 
   LLBBox m_bbox;
   bool m_bavail;
+  mutable int m_isBasemap;
 
   std::vector<float> m_reducedPlyPoints;
 

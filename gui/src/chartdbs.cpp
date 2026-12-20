@@ -22,6 +22,7 @@
  * Implement chartdbs.h -- basic chart info storage
  */
 
+#include <cctype>
 #include "gl_headers.h"
 
 #include <wx/wxprec.h>
@@ -865,6 +866,7 @@ bool ChartTableEntry::Write(const ChartDatabase *pDb, wxOutputStream &os) {
 
 void ChartTableEntry::Clear() {
   m_FullPath.clear();
+  m_isBasemap = -1;
   pPlyTable = NULL;
   pAuxPlyTable = NULL;
   pAuxCntTable = NULL;
@@ -898,8 +900,22 @@ void ChartTableEntry::ReEnable() {
   }
 }
 bool ChartTableEntry::IsBasemap() const {
-  wxFileName fn(GetFullPath());
-  return (fn.GetPath().Lower().Contains("basemap"));
+  if (m_isBasemap < 0) {
+    const std::string &path = GetFullPath();
+    size_t slash = path.find_last_of("/\\");
+    std::string dir = slash == std::string::npos ? path : path.substr(0, slash);
+    bool found = false;
+    static const char needle[] = "basemap";
+    for (size_t i = 0; i + sizeof(needle) - 1 <= dir.size(); ++i) {
+      size_t k = 0;
+      while (k + 1 < sizeof(needle) &&
+             std::tolower(static_cast<unsigned char>(dir[i + k])) == needle[k])
+        ++k;
+      if (k + 1 == sizeof(needle)) { found = true; break; }
+    }
+    m_isBasemap = found ? 1 : 0;
+  }
+  return m_isBasemap != 0;
 }
 
 std::vector<float> ChartTableEntry::GetReducedPlyPoints() {

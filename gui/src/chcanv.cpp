@@ -11426,16 +11426,25 @@ void ChartCanvas::RenderAllChartOutlines(ocpnDC &dc, ViewPort &vp) {
   if (!ChartData) return;
 
   int nEntry = ChartData->GetChartTableEntries();
+  const LLBBox &vpbox = vp.GetBBox();
 
   for (int i = 0; i < nEntry; i++) {
     ChartTableEntry *pt = (ChartTableEntry *)&ChartData->GetChartTableEntry(i);
 
+    // Coarse reject off-screen charts before the more expensive group and
+    // basemap checks / outline traversal.
+    const LLBBox &bbox = pt->GetBBox();
+    if (!bbox.GetValid()) continue;
+    if (bbox.GetLonRange() == 360) continue;
+    double lon_bias = 0;
+    if (bbox.IntersectOutGetBias(vpbox, lon_bias)) continue;
+
     //    Check to see if the candidate chart is in the currently active group
     bool b_group_draw = false;
     if (m_groupIndex > 0) {
-      for (unsigned int ig = 0; ig < pt->GetGroupArray().size(); ig++) {
-        int index = pt->GetGroupArray()[ig];
-        if (m_groupIndex == index) {
+      const std::vector<int> &groups = pt->GetGroupArray();
+      for (unsigned int ig = 0; ig < groups.size(); ig++) {
+        if (m_groupIndex == groups[ig]) {
           b_group_draw = true;
           break;
         }
