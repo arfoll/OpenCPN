@@ -37,6 +37,9 @@
 #include <wx/pen.h>
 #include <wx/string.h>
 
+#include <list>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "linmath.h"
@@ -207,16 +210,19 @@ protected:
   GLShaderProgram *m_ptexture_2D_shader_program;
 
   struct TextCacheEntry {
-    wxString text;
-    wxFont font;
-    wxColour color;
+    std::string key;
     int w;
     int h;
     int texw;
     int texh;
     GLuint tex;
   };
-  std::vector<TextCacheEntry> m_textCache;
+  static constexpr size_t kMaxTextCacheEntries = 2048;
+  std::list<TextCacheEntry> m_textCache;
+  std::unordered_map<std::string, std::list<TextCacheEntry>::iterator>
+      m_textCacheMap;
+  std::string m_fontKey;
+  bool m_fontKeyDirty = true;
 #endif
 };
 

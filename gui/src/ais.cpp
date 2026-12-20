@@ -779,8 +779,18 @@ static void AISSetMetrics() {
       font->GetWeight(), false, font->GetFaceName());
 }
 
+struct AISDrawContext {
+  wxColour name_color;
+  int name_offset_w = 0;
+  int name_offset_h = 0;
+  wxColour track_color_default;
+  wxColour track_color_teal;
+  std::vector<wxPoint> track_pts;
+  std::unordered_map<int, MmsiProperties *> mmsi_props;
+};
+
 static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
-                          ChartCanvas *cp) {
+                          ChartCanvas *cp, AISDrawContext &ctx) {
   //      Target data must be valid
   if (NULL == td) return;
 
@@ -1751,17 +1761,13 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
 
       if (tgt_name != wxEmptyString) {
         dc.SetFont(*AIS_NameFont);
-        dc.SetTextForeground(FontMgr::Get().GetFontColor(_("AIS Target Name")));
-
-        int w, h;
-        dc.GetTextExtent("W", &w, &h);
-        h *= g_Platform->GetDisplayDIPMult(wxTheApp->GetTopWindow());
-        w *= g_Platform->GetDisplayDIPMult(wxTheApp->GetTopWindow());
+        dc.SetTextForeground(ctx.name_color);
 
         if ((td->COG > 90) && (td->COG < 180))
-          dc.DrawText(tgt_name, TargetPoint.x + w, TargetPoint.y - h);
+          dc.DrawText(tgt_name, TargetPoint.x + ctx.name_offset_w,
+                      TargetPoint.y - ctx.name_offset_h);
         else
-          dc.DrawText(tgt_name, TargetPoint.x + w,
+          dc.DrawText(tgt_name, TargetPoint.x + ctx.name_offset_w,
                       TargetPoint.y /*+ (0.5 * h)*/);
 
       }  // If name do not empty
@@ -1769,29 +1775,26 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
   }
 
   //  Draw tracks if enabled
-  //  Check the Special MMSI Properties array
+  //  Check the Special MMSI Properties map
   bool b_noshow = false;
   bool b_forceshow = false;
-  for (unsigned int i = 0; i < g_MMSI_Props_Array.GetCount(); i++) {
-    if (td->MMSI == g_MMSI_Props_Array[i]->MMSI) {
-      MmsiProperties *props = g_MMSI_Props_Array[i];
-      if (TRACKTYPE_NEVER == props->TrackType) {
+  if (!ctx.mmsi_props.empty()) {
+    auto prop_it = ctx.mmsi_props.find(td->MMSI);
+    if (prop_it != ctx.mmsi_props.end()) {
+      MmsiProperties *props = prop_it->second;
+      if (TRACKTYPE_NEVER == props->TrackType)
         b_noshow = true;
-        break;
-      } else if (TRACKTYPE_ALWAYS == props->TrackType) {
+      else if (TRACKTYPE_ALWAYS == props->TrackType)
         b_forceshow = true;
-        break;
-      } else
-        break;
     }
   }
 
   int TrackLength = td->m_ptrack.size();
   if (((!b_noshow && td->b_show_track) || b_forceshow) && (TrackLength > 1)) {
-    //  create vector of x-y points
+    //  reuse per-frame scratch buffer for x-y points
+    ctx.track_pts.resize(TrackLength);
+    wxPoint *TrackPoints = ctx.track_pts.data();
     int TrackPointCount;
-    wxPoint *TrackPoints = 0;
-    TrackPoints = new wxPoint[TrackLength];
     auto it = td->m_ptrack.begin();
     for (TrackPointCount = 0;
          it != td->m_ptrack.end() && (TrackPointCount < TrackLength);
@@ -1801,7 +1804,7 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
                         &TrackPoints[TrackPointCount]);
     }
 
-    wxColour c = GetGlobalColor("CHMGD");
+    wxColour c = ctx.track_color_default;
     dc.SetPen(wxPen(c, 1.5 * AIS_nominal_line_width_pix));
 
     // Check for any persistently tracked target
@@ -1811,7 +1814,7 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
     if (itt != g_pAIS->m_persistent_tracks.end()) {
       auto *ptrack = itt->second;
       if (ptrack->m_Colour == wxEmptyString) {
-        c = GetGlobalColor("TEAL1");
+        c = ctx.track_color_teal;
         dc.SetPen(wxPen(c, 2.0 * AIS_nominal_line_width_pix));
       } else {
         for (unsigned int i = 0;
@@ -1851,8 +1854,6 @@ static void AISDrawTarget(AisTargetData *td, ocpnDC &dc, ViewPort &vp,
 
 #endif
 
-    delete[] TrackPoints;
-
   }  // Draw tracks
 }
 
@@ -1882,7 +1883,11 @@ void AISDraw(ocpnDC &dc, ViewPort &vp, ChartCanvas *cp) {
   const LLBBox &vpbox = vp.GetBBox();
   // Small min-heap keeping the K highest in-viewport importance values.
   std::priority_queue<float, std::vector<float>, std::greater<float>> top_imp;
-  std::vector<AisTargetData *> slow_targets, fast_targets, special_targets;
+  static std::vector<AisTargetData *> slow_targets, fast_targets,
+      special_targets;
+  slow_targets.clear();
+  fast_targets.clear();
+  special_targets.clear();
   slow_targets.reserve(current_targets.size());
   fast_targets.reserve(current_targets.size());
   special_targets.reserve(current_targets.size());
@@ -1936,11 +1941,28 @@ void AISDraw(ocpnDC &dc, ViewPort &vp, ChartCanvas *cp) {
   AISImportanceSwitchPoint = 0.0;
   if (attenuate && !top_imp.empty()) AISImportanceSwitchPoint = top_imp.top();
 
+  static AISDrawContext ctx;
+  ctx.name_color = FontMgr::Get().GetFontColor(_("AIS Target Name"));
+  if (g_bShowAISName && AIS_NameFont) {
+    dc.SetFont(*AIS_NameFont);
+    int w = 0, h = 0;
+    dc.GetTextExtent("W", &w, &h);
+    const double dip = g_Platform->GetDisplayDIPMult(wxTheApp->GetTopWindow());
+    ctx.name_offset_w = static_cast<int>(w * dip);
+    ctx.name_offset_h = static_cast<int>(h * dip);
+  }
+  ctx.track_color_default = GetGlobalColor("CHMGD");
+  ctx.track_color_teal = GetGlobalColor("TEAL1");
+  ctx.mmsi_props.clear();
+  for (unsigned int i = 0; i < g_MMSI_Props_Array.GetCount(); i++) {
+    ctx.mmsi_props.emplace(g_MMSI_Props_Array[i]->MMSI, g_MMSI_Props_Array[i]);
+  }
+
   //    Draw all targets in three categories, sorted on SOG, GPSGate & DSC on
   //    top This way, fast targets are not obscured by slow/stationary targets
-  for (AisTargetData *td : slow_targets) AISDrawTarget(td, dc, vp, cp);
-  for (AisTargetData *td : fast_targets) AISDrawTarget(td, dc, vp, cp);
-  for (AisTargetData *td : special_targets) AISDrawTarget(td, dc, vp, cp);
+  for (AisTargetData *td : slow_targets) AISDrawTarget(td, dc, vp, cp, ctx);
+  for (AisTargetData *td : fast_targets) AISDrawTarget(td, dc, vp, cp, ctx);
+  for (AisTargetData *td : special_targets) AISDrawTarget(td, dc, vp, cp, ctx);
 }
 
 bool AnyAISTargetsOnscreen(ChartCanvas *cc, ViewPort &vp) {

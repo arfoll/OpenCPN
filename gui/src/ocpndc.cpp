@@ -170,6 +170,7 @@ ocpnDC::~ocpnDC() {
   for (auto &e : m_textCache) {
     if (e.tex) glDeleteTextures(1, &e.tex);
   }
+  m_textCacheMap.clear();
   m_textCache.clear();
 #endif
 }
@@ -270,8 +271,10 @@ void ocpnDC::SetTextForeground(const wxColour &colour) {
 void ocpnDC::SetFont(const wxFont &font) {
   if (dc)
     dc->SetFont(font);
-  else
+  else {
     m_font = font;
+    m_fontKeyDirty = true;
+  }
 }
 
 const wxPen &ocpnDC::GetPen() const {
@@ -1656,23 +1659,37 @@ void ocpnDC::DrawText(const wxString &text, wxCoord x, wxCoord y, float angle) {
   int texw = 0, texh = 0;
   GLuint texobj = 0;
   bool cacheable = (x >= 0 && y >= 0);
+  std::string cache_key;
 
   if (cacheable) {
-    for (size_t i = 0; i < m_textCache.size(); ++i) {
-      TextCacheEntry &e = m_textCache[i];
-      if (e.text == text && e.font == m_font &&
-          e.color == m_textforegroundcolour) {
-        w = e.w;
-        h = e.h;
-        texw = e.texw;
-        texh = e.texh;
-        texobj = e.tex;
-        if (i + 1 != m_textCache.size()) {
-          TextCacheEntry hit = e;
-          m_textCache.erase(m_textCache.begin() + i);
-          m_textCache.push_back(hit);
-        }
-        break;
+    if (m_fontKeyDirty) {
+      if (m_font.IsOk()) {
+        auto desc = m_font.GetNativeFontInfoDesc().utf8_str();
+        m_fontKey.assign(desc.data(), desc.length());
+      } else {
+        m_fontKey.clear();
+      }
+      m_fontKeyDirty = false;
+    }
+    auto utf8 = text.utf8_str();
+    uint32_t rgba = m_textforegroundcolour.GetRGBA();
+    cache_key.reserve(utf8.length() + 1 + m_fontKey.size() + sizeof(rgba));
+    cache_key.append(utf8.data(), utf8.length());
+    cache_key.push_back('\0');
+    cache_key.append(m_fontKey);
+    cache_key.append(reinterpret_cast<const char *>(&rgba), sizeof(rgba));
+
+    auto it = m_textCacheMap.find(cache_key);
+    if (it != m_textCacheMap.end()) {
+      auto list_it = it->second;
+      w = list_it->w;
+      h = list_it->h;
+      texw = list_it->texw;
+      texh = list_it->texh;
+      texobj = list_it->tex;
+      // Move to back (most recently used) in O(1).
+      if (std::next(list_it) != m_textCache.end()) {
+        m_textCache.splice(m_textCache.end(), m_textCache, list_it);
       }
     }
   }
@@ -1737,24 +1754,29 @@ void ocpnDC::DrawText(const wxString &text, wxCoord x, wxCoord y, float angle) {
     delete[] data;
 
     if (cacheable) {
-      if (m_textCache.size() >= 128) {
-        GLuint old = m_textCache.front().tex;
-        glDeleteTextures(1, &old);
-        m_textCache.erase(m_textCache.begin());
+      if (m_textCache.size() >= kMaxTextCacheEntries) {
+        const auto &victim = m_textCache.front();
+        GLuint old = victim.tex;
+        m_textCacheMap.erase(victim.key);
+        m_textCache.pop_front();
+        if (old) glDeleteTextures(1, &old);
       }
-      m_textCache.push_back(
-          {text, m_font, m_textforegroundcolour, w, h, texw, texh, texobj});
+      m_textCache.push_back({cache_key, w, h, texw, texh, texobj});
+      m_textCacheMap.emplace(m_textCache.back().key,
+                             std::prev(m_textCache.end()));
     }
   }
 
   if (texobj) {
     glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, texobj);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     float u = (float)w / texw, v = (float)h / texh;
-    float co1[8] = {0, 0, (float)w, 0, (float)w, (float)h, 0, (float)h};
-    float tco1[8] = {0, 0, u, 0, u, v, 0, v};
+    // GL_TRIANGLE_STRIP order: TL, TR, BL, BR.
+    float co1[8] = {0, 0, (float)w, 0, 0, (float)h, (float)w, (float)h};
+    float tco1[8] = {0, 0, u, 0, 0, v, u, v};
 
     GLShaderProgram *shader;
     if (m_glchartCanvas) {
