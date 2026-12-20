@@ -650,6 +650,15 @@ bool ChartMbTiles::GetTileTexture(SharedTilePtr tile) {
     }
     return false;
   } else {
+    // Cap per-frame GL texture uploads to avoid long main-thread stalls on
+    // low-end Intel iGPUs when many decoded tiles arrive at once.
+    constexpr uint32_t kMaxUploadsPerFrame = 8;
+    if (m_frame_uploads >= kMaxUploadsPerFrame) {
+      m_deferred_uploads = true;
+      return false;
+    }
+    m_frame_uploads++;
+
     // The tile has been decompressed to memory : load it into OpenGL texture
     // memory
 #ifndef __ANDROID__
@@ -851,6 +860,8 @@ bool ChartMbTiles::RenderRegionViewOnGL(const wxGLContext& glc,
   // currently used to draw the chart and then to dimension the tile cache size
   // properly w.r.t the size of the screen and the level of details
   m_tile_count = 0;
+  m_frame_uploads = 0;
+  m_deferred_uploads = false;
 
   // Do not render if significantly underzoomed
   if (vpoint.chart_scale > (20 * osm_zoom_scale[m_min_zoom])) {
@@ -1015,6 +1026,15 @@ bool ChartMbTiles::RenderRegionViewOnGL(const wxGLContext& glc,
   if (m_last_clean_zoom != viewZoom) {
     m_tile_cache->DeepCleanCache();
     m_last_clean_zoom = viewZoom;
+  }
+
+  if (m_deferred_uploads && wxTheApp) {
+    wxWeakRef<wxWindow> frame(wxTheApp->GetTopWindow());
+    if (frame) {
+      frame->CallAfter([frame]() {
+        if (frame) frame->Refresh(false);
+      });
+    }
   }
 
 #endif

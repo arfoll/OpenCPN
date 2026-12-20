@@ -174,6 +174,8 @@ protected:
   std::string m_format;
 
   uint32_t m_tile_count;
+  uint32_t m_frame_uploads = 0;
+  bool m_deferred_uploads = false;
   std::unique_ptr<MbtTilesThread> m_worker_thread;
   std::thread m_thread;
 

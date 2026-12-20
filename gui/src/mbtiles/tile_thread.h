@@ -72,6 +72,9 @@ private:
   /// Pointer to SQL object managing the MbTiles file
   std::shared_ptr<SQLite::Database> m_db;
 
+  /// Cached prepared statement for tile blob lookups on the worker thread
+  std::unique_ptr<SQLite::Statement> m_tile_stmt;
+
   /**
    * Load bitmap data of a tile from the MbTiles file to the tile cache
    * @param tile Pointer to the tile to be loaded

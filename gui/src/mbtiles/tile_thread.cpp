@@ -90,16 +90,24 @@ void MbtTilesThread::LoadTile(SharedTilePtr tile) {
 
   // Fetch the tile data from the mbtile database
   try {
-    char qrs[2100];
+    if (!m_tile_stmt) {
+      m_tile_stmt = std::make_unique<SQLite::Statement>(
+          *m_db,
+          "SELECT tile_data, length(tile_data) FROM tiles "
+          "WHERE zoom_level=? AND tile_column=? AND tile_row=?");
+    }
+    struct StmtReset {
+      SQLite::Statement* s;
+      ~StmtReset() {
+        if (s) s->reset();
+      }
+    } stmt_reset{m_tile_stmt.get()};
 
-    // Compile a SQL query, getting the specific blob
-    sprintf(qrs,
-            "select tile_data, length(tile_data) from tiles where zoom_level "
-            "= %d AND tile_column=%d AND tile_row=%d",
-            tile->m_zoom_level, tile->m_tile_x, tile->m_tile_y);
-    SQLite::Statement query(*m_db, qrs);
+    m_tile_stmt->bind(1, tile->m_zoom_level);
+    m_tile_stmt->bind(2, tile->m_tile_x);
+    m_tile_stmt->bind(3, tile->m_tile_y);
 
-    int queryResult = query.tryExecuteStep();
+    int queryResult = m_tile_stmt->tryExecuteStep();
     if (SQLITE_DONE == queryResult) {
       // The tile has not been found in databse, mark it as "not available" so
       // that we won't try to find it again later
@@ -107,10 +115,10 @@ void MbtTilesThread::LoadTile(SharedTilePtr tile) {
       return;
     } else {
       // Get the blob
-      SQLite::Column blobColumn = query.getColumn(0);
+      SQLite::Column blobColumn = m_tile_stmt->getColumn(0);
       const void* blob = blobColumn.getBlob();
       // Get the length
-      int length = query.getColumn(1);
+      int length = m_tile_stmt->getColumn(1);
 
       // Uncompress the tile
       wxMemoryInputStream blobStream(blob, length);
@@ -141,28 +149,35 @@ void MbtTilesThread::LoadTile(SharedTilePtr tile) {
         return;
       }
 
-      int stride = 4;
-      int tex_w = 256;
-      int tex_h = 256;
+      constexpr int tex_w = 256;
+      constexpr int tex_h = 256;
+      constexpr int npix = tex_w * tex_h;
       // Copy and process the tile
-      unsigned char* teximage = (unsigned char*)malloc(stride * tex_w * tex_h);
+      unsigned char* teximage = (unsigned char*)malloc(4 * npix);
       if (!teximage) return;
 
-      bool transparent = blobImage.HasAlpha();
-      const unsigned char* alpha = transparent ? blobImage.GetAlpha() : nullptr;
-      //  *(int*)0 = 0;  // test exception
+      const unsigned char* alpha =
+          blobImage.HasAlpha() ? blobImage.GetAlpha() : nullptr;
+      const unsigned char* src = imgdata;
+      unsigned char* dst = teximage;
 
-      for (int j = 0; j < tex_w * tex_h; j++) {
-        for (int k = 0; k < 3; k++)
-          teximage[j * stride + k] = imgdata[3 * j + k];
-
-        // Some NOAA Tilesets do not give transparent tiles, so we detect
-        // NOAA's idea of blank as RGB(1,0,0) and force  alpha = 0;
-        if (imgdata[3 * j] == 1 && imgdata[3 * j + 1] == 0 &&
-            imgdata[3 * j + 2] == 0) {
-          teximage[j * stride + 3] = 0;
-        } else {
-          teximage[j * stride + 3] = alpha ? alpha[j] : 255;
+      // Some NOAA Tilesets do not give transparent tiles, so we detect
+      // NOAA's idea of blank as RGB(1,0,0) and force alpha = 0.
+      if (alpha) {
+        for (int j = 0; j < npix; ++j, src += 3, dst += 4) {
+          const unsigned char r = src[0], g = src[1], b = src[2];
+          dst[0] = r;
+          dst[1] = g;
+          dst[2] = b;
+          dst[3] = (r == 1 && g == 0 && b == 0) ? 0 : alpha[j];
+        }
+      } else {
+        for (int j = 0; j < npix; ++j, src += 3, dst += 4) {
+          const unsigned char r = src[0], g = src[1], b = src[2];
+          dst[0] = r;
+          dst[1] = g;
+          dst[2] = b;
+          dst[3] = (r == 1 && g == 0 && b == 0) ? 0 : 255;
         }
       }
 
