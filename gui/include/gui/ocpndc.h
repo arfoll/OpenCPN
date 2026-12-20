@@ -37,6 +37,8 @@
 #include <wx/pen.h>
 #include <wx/string.h>
 
+#include <vector>
+
 #include "linmath.h"
 
 #include "TexFont.h"
@@ -203,6 +205,18 @@ protected:
   GLShaderProgram *m_pAALine_shader_program;
   GLShaderProgram *m_pcircle_filled_shader_program;
   GLShaderProgram *m_ptexture_2D_shader_program;
+
+  struct TextCacheEntry {
+    wxString text;
+    wxFont font;
+    wxColour color;
+    int w;
+    int h;
+    int texw;
+    int texh;
+    GLuint tex;
+  };
+  std::vector<TextCacheEntry> m_textCache;
 #endif
 };
 
