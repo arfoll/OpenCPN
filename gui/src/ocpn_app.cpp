@@ -509,11 +509,19 @@ MyApp::MyApp()
       m_usb_watcher(UsbWatchDaemon::GetInstance()),
       m_exitcode(-2) {
 #ifdef __linux__
-  // Handle e. g., wayland default display -- see #1166.
-  if (!wxGetEnv("OCPN_DISABLE_X11_GDK_BACKEND", NULL)) {
-    if (wxGetEnv("WAYLAND_DISPLAY", NULL)) {
-      setenv("GDK_BACKEND", "x11", 1);
-    }
+  // Prefer the desktop's native GDK backend when the wxWidgets build has the
+  // EGL/GTK3 OpenGL backend (wxGLCanvasEGL), which supports both Wayland and
+  // X11.  Older GLX-only wxWidgets builds still need the X11 backend when
+  // running in a Wayland session.  Setting GDK_BACKEND=x11 explicitly (or
+  // OCPN_FORCE_X11_GDK_BACKEND=1) remains available as an XWayland fallback.
+  bool force_x11_backend = wxGetEnv("OCPN_FORCE_X11_GDK_BACKEND", nullptr);
+#if !defined(wxUSE_GLCANVAS_EGL) || !wxUSE_GLCANVAS_EGL
+  if (!wxGetEnv("OCPN_DISABLE_X11_GDK_BACKEND", nullptr))
+    force_x11_backend = true;
+#endif
+  if (force_x11_backend && !wxGetEnv("GDK_BACKEND", nullptr) &&
+      wxGetEnv("WAYLAND_DISPLAY", nullptr)) {
+    setenv("GDK_BACKEND", "x11", 1);
   }
   setenv(
       "mesa_glthread", "false",
