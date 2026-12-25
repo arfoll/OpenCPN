@@ -44,6 +44,7 @@ target_link_libraries(opencpn_perf_bench PRIVATE
   ocpn::model-src
   ocpn::gl-headers
   ocpn::shapefile_cpp
+  ocpn::tinyxml
   GLU_static
   ${wxWidgets_LIBRARIES}
 )

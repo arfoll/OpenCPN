@@ -105,7 +105,6 @@ typedef void (*PFNGLBINDFRAMEBUFFEREXTPROC)(GLenum target, GLuint framebuffer);
 
 //    wxWindows Hash Map Declarations
 #include <wx/hashmap.h>
-class RuleHash;
 
 WX_DECLARE_HASH_MAP(wxString, Rule *, wxStringHash, wxStringEqual, RuleHash);
 
